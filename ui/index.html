@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>BLONDA MASTER</title>
+<link rel="preload" href="fonts/blonda-mono.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <header>
+    <div class="logo">BLONDA</div>
+    <canvas id="ver" aria-label="MASTER __VERSION__"></canvas>
+    <div class="hright">
+      <span id="fmt"></span>
+      <button id="tema" aria-label="Light or dark"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.2"/><path class="sol" d="M12 2.5v2.6M12 18.9v2.6M2.5 12h2.6M18.9 12h2.6M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8"/><path class="mane" d="M12 7.8a4.2 4.2 0 0 0 0 8.4z"/></svg></button>
+    </div>
+  </header>
+  <main>
+    <section id="lat">
+      <div class="rub"><span>TRACKS</span><button id="add" class="kn"><svg class="ic s" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>ADD</button></div>
+      <div id="lista"></div>
+      <div id="tips">DROP WAV OR AIFF FILES ANYWHERE</div>
+    </section>
+    <section id="mitt">
+      <div id="vag"><canvas></canvas><div id="tom"><div class="t1">NO TRACK LOADED</div><div class="t2">Drop audio files here, or press ADD.</div></div></div>
+      <div id="transport">
+        <button id="play" class="rund" aria-label="Play or stop"><svg class="ic" viewBox="0 0 24 24"><path class="pl" d="M8 5.5v13l11-6.5z"/><path class="st" d="M7 7h10v10H7z"/></svg></button>
+        <div id="tid">0:00.0 <i>/ 0:00</i></div>
+        <div class="seg" id="ab"><button data-v="0" class="on">MASTER</button><button data-v="1">ORIGINAL</button></div>
+        <button id="match" class="kn vx">LEVEL MATCH</button>
+        <span class="fj"></span>
+        <div class="seg" id="bits"><button data-v="24" class="on">24 BIT</button><button data-v="16">16 BIT</button></div>
+        <button id="exp" class="kn fyll">EXPORT</button>
+      </div>
+      <div id="kedja"></div>
+      <div id="panel"></div>
+      <div id="spek"><canvas></canvas></div>
+    </section>
+    <section id="mat">
+      <div class="rub"><span>LOUDNESS</span><button id="nolla" class="kn">RESET</button></div>
+      <div class="stor">
+        <div class="et">MASTER &#183; WHOLE TRACK</div>
+        <canvas id="dInt"></canvas>
+        <div class="rad"><span>ORIGINAL</span><b id="oInt">&#8211;</b></div>
+        <div class="rad"><span>TRUE PEAK</span><b id="fTp">&#8211;</b></div>
+        <div class="rad"><span>RANGE (LRA)</span><b id="fLra">&#8211;</b></div>
+        <div id="fProg"><i></i></div>
+      </div>
+      <div class="rub"><span>NOW</span><span id="horN" class="lt">MASTER</span></div>
+      <canvas id="staplar"></canvas>
+      <div class="tre">
+        <div><span>MOMENTARY</span><b id="nMom">&#8211;</b></div>
+        <div><span>SHORT</span><b id="nKort">&#8211;</b></div>
+        <div><span>PLAYED</span><b id="nInt">&#8211;</b></div>
+      </div>
+      <div class="rad top"><span>TRUE PEAK MAX</span><b id="nTp">&#8211;</b></div>
+      <div class="rub"><span>STEREO</span><b id="nKorr" class="lt">&#8211;</b></div>
+      <canvas id="gon"></canvas>
+      <canvas id="korr"></canvas>
+    </section>
+  </main>
+</div>
+<div id="meny"></div>
+<div id="toast"></div>
+<div id="slapp"><div>DROP TO ADD</div></div>
+<script>window.BLONDA_MASTER_VERSION = "__VERSION__";</script>
+<script src="bridge.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,116 @@
+name: Bygg och testa
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+concurrency:
+  group: bygg-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # ------------------------------------------------------------------ ljudkärnan, webben och appens kod (Linux)
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ljudkärnan (mätare mot EBU:s testfall, filter, kompressor, limiter, export)
+        run: |
+          g++ -std=c++17 -O2 -Wall -Werror -Icore tester/karna_test.cpp -o karna_test
+          ./karna_test
+      - name: wasi-sdk
+        run: |
+          curl -sSL https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-25/wasi-sdk-25.0-x86_64-linux.tar.gz | tar xz
+          echo "WASI_SDK=$PWD/wasi-sdk-25.0-x86_64-linux" >> $GITHUB_ENV
+      - name: Webbversionen
+        run: sh web/bygg.sh
+      - name: Webbversionen i Chrome (läser, spelar, mäter, exporterar)
+        run: |
+          pip install -q playwright numpy
+          python3 -m playwright install --with-deps chromium > /dev/null
+          python3 tester/webb_test.py dist/web
+      - name: Appens kod kompilerar (samma kod som Mac-appen)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libasound2-dev libfreetype-dev libfontconfig1-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxext-dev libgtk-3-dev libwebkit2gtk-4.1-dev libcurl4-openssl-dev > /dev/null
+          cmake -B build -DCMAKE_BUILD_TYPE=Release > /dev/null
+          cmake --build build -j4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: webb
+          path: dist/web
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: skarmdumpar-webb
+          path: dist/skärmdumpar
+          if-no-files-found: ignore
+      - uses: actions/upload-pages-artifact@v3
+        if: github.ref == 'refs/heads/main'
+        with:
+          path: dist/web
+
+  pages:
+    needs: linux
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    environment:
+      name: github-pages
+      url: ${{ steps.dep.outputs.page_url }}
+    steps:
+      - id: dep
+        uses: actions/deploy-pages@v4
+
+  # ------------------------------------------------------------------ Mac-appen
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: "Bygg (universell, Apple Silicon + Intel)"
+        run: |
+          cmake -B build -G Xcode > /dev/null
+          set -o pipefail
+          cmake --build build --config Release -j4 -- -quiet CODE_SIGN_IDENTITY=- 2>&1 | grep -E "error|warning: .*(app|core)/|BUILD" || true
+          test -d "build/BlondaMaster_artefacts/Release/BLONDA MASTER.app"
+          lipo -info "build/BlondaMaster_artefacts/Release/BLONDA MASTER.app/Contents/MacOS/BLONDA MASTER"
+      - name: Signera (ad hoc)
+        run: codesign --force --deep -s - "build/BlondaMaster_artefacts/Release/BLONDA MASTER.app"
+      - name: Starta appen och ta en skärmdump
+        continue-on-error: true
+        run: |
+          open "build/BlondaMaster_artefacts/Release/BLONDA MASTER.app"
+          sleep 15
+          pgrep -f "BLONDA MASTER" > /dev/null && echo "appen kör" || { echo "appen startade inte"; exit 1; }
+          mkdir -p shots
+          screencapture -x shots/mac_app.png
+          pkill -f "BLONDA MASTER" || true
+      - name: Paketera
+        run: |
+          mkdir -p ut
+          ditto -c -k --sequesterRsrc --keepParent "build/BlondaMaster_artefacts/Release/BLONDA MASTER.app" "ut/BLONDA-MASTER-app-mac.zip"
+          ls -la ut
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac
+          path: ut
+      - name: Skärmdumpar till grenen ci-bilder-mac
+        if: always() && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        run: |
+          [ -d shots ] && [ "$(ls -A shots)" ] || exit 0
+          cd shots
+          git init -q -b ci-bilder-mac
+          git -c user.name=ci -c user.email=ci@blonda.studio add -A
+          git -c user.name=ci -c user.email=ci@blonda.studio commit -q -m "skärmdumpar ${{ github.sha }}"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" ci-bilder-mac
+      - name: Lägg ut som "senaste"
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view senaste > /dev/null 2>&1 || gh release create senaste --title "Senaste bygget" --notes "Byggs automatiskt från main." --prerelease
+          gh release upload senaste ut/*.zip --clobber

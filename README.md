@@ -1,0 +1,76 @@
+# BLONDA MASTER
+
+Masteringsprogram för BLONDA: en kedja med mix- och masteringspluggar, mätare och export. Samma ljudkärna (C++)
+och samma gränssnitt körs som **Mac-app** (JUCE) och på **webben** (WebAssembly).
+
+Steg ett (den här versionen) är fristående: man lägger in egna ljudfiler. Portalen rörs inte.
+Steg två blir synken: inskickade låtar och demos listas i programmet, och mastern sparas som en egen version
+bredvid originalet (originalet skrivs aldrig över), för admin och editors.
+
+## 0.1.0
+
+- Låtlista: lägg till WAV eller AIFF (knappen ADD eller släpp filerna på fönstret). Varje låt har sin egen kedja,
+  som sparas och kommer tillbaka nästa gång samma fil läggs in.
+- Kedja med upp till åtta pluggar som kan läggas till, tas bort, slås av och på och flyttas:
+  - **TON** – equalizer: low cut, låg hylla, tre klockor, hög hylla, utnivå. Dra handtagen i kurvan, rulla för Q.
+    Klockorna är "matchade": kurvan följer ett analogt filter ända upp i diskanten (se Mätt nedan).
+  - **TRYCK** – kompressor: mäter effektivvärde, stereolänkad, mjukt knä, low cut i sidokedjan, parallellmix.
+  - **BREDD** – stereobredd (mitt/sida) och mono under en vald frekvens.
+  - **TAK** – limiter med 5 ms framförhållning som mäter sann topp (åtta gångers översampling).
+- Mätare: ljudstyrka enligt ITU-R BS.1770-4 / EBU R 128 (momentan, kort, integrerad, LRA), sann topp, toppar,
+  korrelation, goniometer och spektrum.
+- **MASTER · WHOLE TRACK**: hela låten räknas igenom i bakgrunden varje gång något ändras, så siffrorna för hela
+  mastern (LUFS, sann topp, LRA) stämmer utan att man spelar igenom låten.
+- A/B mot originalet (knappen eller tangenten B), i takt. **LEVEL MATCH** spelar båda lika starkt, så att starkare
+  inte låter "bättre". Det påverkar bara lyssningen, aldrig mätare eller export.
+- Export: WAV 24 bitar, eller 16 bitar med TPDF-dither, i låtens egen samplingsfrekvens. Exporten är exakt det
+  som hörs (samma kod, kontrollerat sampel för sampel i testerna) och lika lång som originalet.
+- Mellanslag spelar och stannar. Klicka i vågformen för att hoppa, dra för en slinga, dubbelklicka för att ta bort den.
+- Ljust och mörkt läge. Versionen står uppe till vänster (MASTER 0.1.0).
+
+## Mätt (tester/karna_test.cpp, körs vid varje ändring)
+
+| Vad | Resultat |
+|---|---|
+| Ljudstyrka, EBU Tech 3341 fall 1–5 | inom 0,02 LU (kravet är ±0,1) |
+| LRA, EBU Tech 3342 fall 1–3 | exakt (kravet är ±1 LU) |
+| Sann topp, toner 1–20 kHz | fel högst 0,04 dB |
+| TON:s klockor mot analogt filter, 20 Hz–20 kHz | högst 0,54 dB ifrån (vanligt digitalt filter: 5,46 dB) |
+| TAK med musiklik signal, +12 dB in | sann topp ut ligger på taket, mätt med en oberoende referensmätning |
+| Export mot uppspelning | samma ljud, sampel för sampel |
+
+Känt: TAK mäter som mätaren, och den är noggrann upp till ungefär 20 kHz vid 48 kHz. Signaler med mycket energi
+allra närmast halva samplingsfrekvensen (20–24 kHz, t.ex. rent brus) kan på en idealisk mätare ligga upp till
+0,5 dB över taket. Musik har nästan ingenting där.
+
+## Ännu inte
+
+- Synken mot portalen (steg två).
+- Fler pluggar (mättnad/band, flerbandskompressor, de-esser), förinställningar, referenslåt.
+- Omsampling vid export (t.ex. 48 → 44,1 kHz).
+- Pluggarnas klang är en första version: mätarna följer standarder och är rätt, men hur TRYCK och TAK *låter*
+  ska stämmas av mot öronen.
+
+## Så hänger det ihop
+
+```
+core/      ljudkärnan (C++, inga beroenden): filter.h, matare.h, pluggar.h, master_core.h
+ui/        gränssnittet (HTML/CSS/JS), samma för app och webb; bridge.js är enda kopplingen till ljudet
+web/       webben: master_wasm.cpp (kärnan som WebAssembly), worklet.js (ljudtråden), arbetare.js (filer, analys, export)
+app/       Mac-appen: Main.cpp (JUCE: fönster, ljudkort, filer, export), mac_webbvy.mm (släppta filer)
+tester/    karna_test.cpp (ljudkärnan), webb_test.py (hela webbversionen i Chrome)
+```
+
+Pluggarnas rattar finns på ett enda ställe (tabellen i `core/pluggar.h`); gränssnittet får dem därifrån.
+Om låten har en annan samplingsfrekvens än ljudkortet samplas *lyssningen* om (appen ändrar aldrig ljudkortets
+inställning); kedjan och exporten räknas alltid i låtens egen samplingsfrekvens.
+
+## Bygga
+
+```
+g++ -std=c++17 -O2 -Icore tester/karna_test.cpp -o karna_test && ./karna_test     # ljudkärnans tester
+sh web/bygg.sh && python3 tester/webb_test.py                                     # webben -> dist/web, och dess tester
+cmake -B build -G Xcode && cmake --build build --config Release                   # Mac-appen
+```
+
+Ny version: ändra `VERSION` (appen, webben och gränssnittet läser den) och lägg till ett stycke överst här.

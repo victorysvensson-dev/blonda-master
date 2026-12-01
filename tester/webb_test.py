@@ -1,0 +1,164 @@
+#!/usr/bin/env python3
+"""Testar webbversionen i Chrome (Playwright): filen läses exakt, mätarna visar rätt, kedjan hörs,
+exporten är rätt ljud. Skärmdumpar till dist/skärmdumpar/.   python3 tester/webb_test.py [dist/web]"""
+import http.server, os, socketserver, struct, sys, threading, math, tempfile
+import numpy as np
+from playwright.sync_api import sync_playwright
+
+ROT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+WEB = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROT, "dist/web"))
+UT = os.path.join(ROT, "dist/skärmdumpar"); os.makedirs(UT, exist_ok=True)
+TMP = tempfile.mkdtemp()
+
+def skriv_wav(path, x, fs, bits):
+    n, ch = x.shape
+    if bits == 24:
+        q = np.clip(np.round(x * 8388608), -8388608, 8388607).astype("<i4")
+        data = q.reshape(-1, 1).view(np.uint8).reshape(-1, 4)[:, :3].tobytes()
+    else:
+        data = np.clip(np.round(x * 32768), -32768, 32767).astype("<i2").tobytes()
+    bps = bits // 8
+    with open(path, "wb") as f:
+        f.write(b"RIFF" + struct.pack("<I", 36 + len(data)) + b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 1, ch, fs, fs * ch * bps, ch * bps, bits) + b"data" + struct.pack("<I", len(data)) + data)
+
+def las_wav(path):
+    b = open(path, "rb").read()
+    assert b[:4] == b"RIFF" and b[8:12] == b"WAVE"
+    tag, ch, fs, _, _, bits = struct.unpack("<HHIIHH", b[20:36])
+    assert b[36:40] == b"data"
+    n = struct.unpack("<I", b[40:44])[0]
+    raw = np.frombuffer(b[44:44 + n], dtype=np.uint8)
+    if bits == 24:
+        r = raw.reshape(-1, 3).astype(np.int32)
+        v = (r[:, 0] | (r[:, 1] << 8) | (r[:, 2] << 16)); v = np.where(v >= 1 << 23, v - (1 << 24), v) / 8388608.0
+    else:
+        v = np.frombuffer(b[44:44 + n], dtype="<i2") / 32768.0
+    return v.reshape(-1, ch), fs, bits, tag
+
+FS = 48000
+t = np.arange(FS * 12) / FS
+ton = 10 ** (-20 / 20) * np.sin(2 * np.pi * 1000 * t)
+skriv_wav(f"{TMP}/Ton 1k -20.wav", np.stack([ton, ton], 1), FS, 24)
+rng = np.random.default_rng(3)
+mus = 0.25 * np.sin(2 * np.pi * 55 * t) + 0.12 * np.sin(2 * np.pi * 440 * t) * (1 + np.sin(2 * np.pi * 2 * t)) + 0.05 * rng.standard_normal(len(t))
+skriv_wav(f"{TMP}/Musik 44k.wav", np.stack([mus, 0.8 * mus + 0.03 * rng.standard_normal(len(t))], 1)[: 44100 * 8], 44100, 16)
+
+class H(http.server.SimpleHTTPRequestHandler):
+    def __init__(s, *a, **k): super().__init__(*a, directory=WEB, **k)
+    def log_message(s, *a): pass
+    extensions_map = {**http.server.SimpleHTTPRequestHandler.extensions_map, ".wasm": "application/wasm", ".js": "text/javascript"}
+srv = socketserver.TCPServer(("127.0.0.1", 0), H); port = srv.server_address[1]
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+URL = f"http://127.0.0.1:{port}/index.html"
+
+fel = []
+def krav(c, msg):
+    print(("OK   " if c else "FEL  ") + msg)
+    if not c: fel.append(msg)
+
+with sync_playwright() as p:
+    b = p.chromium.launch(args=["--autoplay-policy=no-user-gesture-required"])
+    ctx = b.new_context(viewport={"width": 1440, "height": 900}, device_scale_factor=2, accept_downloads=True, color_scheme="light")
+    pg = ctx.new_page()
+    logs = []
+    pg.on("console", lambda m: logs.append(f"{m.type}: {m.text}") if m.type in ("error", "warning") else None)
+    pg.on("pageerror", lambda e: logs.append(f"pageerror: {e}"))
+    pg.goto(URL); pg.wait_for_timeout(800)
+    V = open(os.path.join(ROT, "VERSION")).read().strip()
+    krav(pg.evaluate("__master.S.version") == V, f"versionen syns ({V})")
+    krav(len(pg.evaluate("__master.S.defs")) == 5, "pluggarnas rattar kommer från ljudkärnan")
+    pg.screenshot(path=f"{UT}/01_tom.png")
+
+    with pg.expect_file_chooser() as fc: pg.click("#add")
+    fc.value.set_files([f"{TMP}/Ton 1k -20.wav", f"{TMP}/Musik 44k.wav"])
+    pg.wait_for_function("__master.S.cur && __master.S.cur.ok", timeout=20000)
+    c = pg.evaluate("({fs: __master.S.cur.fs, n: __master.S.cur.n, bits: __master.S.cur.bits, o: __master.S.cur.orig, mods: __master.S.cur.mods.map(m => m.typ)})")
+    krav(c["fs"] == 48000 and c["n"] == FS * 12 and c["bits"] == 24, f"WAV läses exakt: {c['fs']} Hz, {c['n']} sampel, {c['bits']} bitar")
+    krav(abs(c["o"]["lufs"] + 20.0) < 0.1 and abs(c["o"]["tp"] + 20.0) < 0.1, f"originalet mäts: {c['o']['lufs']:.2f} LUFS, {c['o']['tp']:.2f} dBTP (ska vara -20,0 och -20,0)")
+    krav(c["mods"] == [1, 4], "ny låt får kedjan TON + TAK")
+    pg.wait_for_function("__master.S.full && __master.S.full.state === 'done'", timeout=20000)
+    f = pg.evaluate("__master.S.full")
+    krav(abs(f["lufs"] + 20.0) < 0.1, f"orörd kedja: mastern mäter som originalet ({f['lufs']:.2f} LUFS)")
+
+    # spela
+    pg.evaluate("Bridge.send({t:'loop', a:0, b:__master.S.cur.n})")   # tonen går runt, så att mätningarna nedan hinner klart
+    pg.click("#play"); pg.wait_for_timeout(4500)
+    m = pg.evaluate("Array.from(__master.S.m.v)")
+    krav(m[1] == 1 and m[0] > FS * 3, f"uppspelningen går (läge {m[0] / FS:.1f} s)")
+    krav(abs(m[2] + 20) < 0.2 and abs(m[3] + 20) < 0.2, f"mätarna medan det spelar: M {m[2]:.2f}, S {m[3]:.2f} LUFS")
+    krav(abs(m[7] + 20) < 0.1 and abs(m[10] - 1) < 0.01, f"sann topp {m[7]:.2f} dBTP, korrelation {m[10]:.2f}")
+    sp = pg.evaluate("Array.from(__master.S.m.spec)")
+    bast = int(np.argmax(sp)); fb = 20 * 1000 ** ((bast + 0.5) / len(sp))
+    krav(900 < fb < 1100, f"spektrum: toppen ligger vid {fb:.0f} Hz")
+    pg.screenshot(path=f"{UT}/02_spelar_ton.png")
+
+    # TAK: +6 dB in -> mastern 6 dB starkare, i hela-låten-analysen och i ljudet
+    pg.evaluate("(() => { const t = __master.S.cur, m = t.mods[1]; m.p[0] = 6; Bridge.send({t:'p', s:m.plats, i:0, v:6}); })()")
+    pg.wait_for_function("__master.S.full && __master.S.full.state === 'done' && Math.abs(__master.S.full.lufs + 14) < 0.2", timeout=20000)
+    f = pg.evaluate("__master.S.full")
+    krav(abs(f["lufs"] + 14.0) < 0.1 and abs(f["tp"] + 14.0) < 0.1, f"TAK +6 dB: hela mastern {f['lufs']:.2f} LUFS, {f['tp']:.2f} dBTP")
+    pg.wait_for_timeout(3600)
+    m = pg.evaluate("Array.from(__master.S.m.v)")
+    krav(abs(m[3] + 14) < 0.3 and abs(m[11] + 6) < 0.3, f"LEVEL MATCH: mätaren visar {m[3]:.2f} LUFS, lyssningen sänks {m[11]:.2f} dB")
+    pg.click("#ab button[data-v='1']"); pg.wait_for_timeout(3600)
+    m = pg.evaluate("Array.from(__master.S.m.v)")
+    krav(abs(m[3] + 20) < 0.3 and abs(m[11]) < 0.3, f"ORIGINAL: mätaren visar {m[3]:.2f} LUFS, ingen sänkning ({m[11]:.2f} dB)")
+    pg.click("#ab button[data-v='0']")
+
+    # export 24 bitar
+    with pg.expect_download(timeout=30000) as dl: pg.click("#exp")
+    ut = f"{TMP}/ut24.wav"; dl.value.save_as(ut)
+    krav(dl.value.suggested_filename == "Ton 1k -20_MASTER.wav", f"exporten heter {dl.value.suggested_filename}")
+    x, fs2, bits2, tag = las_wav(ut)
+    vant = np.stack([ton, ton], 1) * 10 ** (6 / 20)
+    d = float(np.max(np.abs(x[2000:] - vant[2000:])))
+    krav(fs2 == FS and bits2 == 24 and tag == 1 and x.shape == vant.shape, f"exporten: {fs2} Hz, {bits2} bitar, {x.shape[0]} sampel (lika lång som originalet)")
+    krav(d < 2e-6, f"exporten är originalet + 6 dB, i takt, sampel för sampel (största skillnad {d:.1e})")
+    pg.wait_for_timeout(300)
+
+    # TON: handtag och kurva
+    pg.click("#kedja .pl8:nth-child(1)"); pg.wait_for_timeout(200)
+    pg.evaluate("(() => { const m = __master.S.cur.mods[0]; m.p[7] = 6; Bridge.send({t:'p', s:m.plats, i:7, v:6}); })()")
+    pg.click("#kedja .pl8:nth-child(1)"); pg.wait_for_timeout(500)
+    pg.wait_for_function("__master.S.full && __master.S.full.state === 'done' && Math.abs(__master.S.full.lufs + 8) < 0.3", timeout=20000)
+    krav(True, "TON +6 dB vid 1 kHz ovanpå TAK +6 dB: mastern -8 LUFS")
+    pg.screenshot(path=f"{UT}/03_ton.png")
+    # lägg till TRYCK och BREDD via menyn
+    pg.click("#kedja .pl8.ny"); pg.wait_for_timeout(150); pg.screenshot(path=f"{UT}/04_meny.png")
+    pg.click("#meny button:nth-child(2)"); pg.wait_for_timeout(300)
+    krav(pg.evaluate("__master.S.cur.mods.map(m => m.typ).join()") == "1,4,2", "TRYCK läggs till sist i kedjan")
+    pg.click(".ph .ikn:nth-of-type(1)"); pg.wait_for_timeout(200)
+    krav(pg.evaluate("__master.S.cur.mods.map(m => m.typ).join()") == "1,2,4", "pilen flyttar TRYCK före TAK")
+    pg.wait_for_timeout(1500); pg.screenshot(path=f"{UT}/05_tryck.png")
+    pg.click("#kedja .pl8:nth-child(3)"); pg.wait_for_timeout(1200); pg.screenshot(path=f"{UT}/06_tak.png")
+
+    # andra låten: 44,1 kHz, 16 bitar; sparad kedja per låt
+    pg.click("#lista .lat:nth-child(2)")
+    pg.wait_for_function("__master.S.cur && __master.S.cur.ok && __master.S.cur.fs === 44100", timeout=20000)
+    c = pg.evaluate("({n: __master.S.cur.n, bits: __master.S.cur.bits, mods: __master.S.cur.mods.map(m => m.typ).join()})")
+    krav(c["n"] == 44100 * 8 and c["bits"] == 16 and c["mods"] == "1,4", f"låt två: 44,1 kHz, {c['bits']} bitar, egen kedja ({c['mods']})")
+    pg.click("#play"); pg.wait_for_timeout(2500)
+    m = pg.evaluate("Array.from(__master.S.m.v)")
+    krav(m[1] == 1 and m[0] > 44100, "uppspelningen går i 44,1 kHz")
+    pg.click("#tema"); pg.wait_for_timeout(700); pg.screenshot(path=f"{UT}/07_mork_musik.png")
+    # export 16 bitar med dither
+    pg.click("#bits button[data-v='16']")
+    with pg.expect_download(timeout=30000) as dl: pg.click("#exp")
+    ut = f"{TMP}/ut16.wav"; dl.value.save_as(ut)
+    x, fs2, bits2, tag = las_wav(ut)
+    orig, _, _, _ = las_wav(f"{TMP}/Musik 44k.wav")
+    e = (x - orig) * 32768
+    krav(fs2 == 44100 and bits2 == 16 and x.shape == orig.shape, f"export 16 bitar: {fs2} Hz, {x.shape[0]} sampel")
+    krav(abs(float(np.sqrt(np.mean(e ** 2))) - 0.5) < 0.05 and float(np.max(np.abs(e))) <= 1.01, f"16 bitar: orörd kedja + dither, felet {float(np.sqrt(np.mean(e ** 2))):.3f} steg effektivt (TPDF: 0,5)")
+    # tillbaka till låt ett: kedjan minns
+    pg.click("#lista .lat:nth-child(1)")
+    pg.wait_for_function("__master.S.cur && __master.S.cur.ok && __master.S.cur.fs === 48000", timeout=20000)
+    c = pg.evaluate("({mods: __master.S.cur.mods.map(m => m.typ).join(), g: __master.S.cur.mods[2].p[0]})")
+    krav(c["mods"] == "1,2,4" and c["g"] == 6, f"låt ett minns sin kedja ({c['mods']}, TAK +{c['g']:.0f} dB)")
+    pg.reload(); pg.wait_for_timeout(800)
+    krav(pg.evaluate("document.documentElement.dataset.tema") == "mork", "temat sparas")
+    krav(not logs, "inga fel eller varningar i konsolen" + ("" if not logs else ": " + " | ".join(logs[:6])))
+    b.close()
+
+print("\n" + ("WEBBTESTERNA GICK INTE IGENOM" if fel else "ALLA WEBBTESTER GICK IGENOM") + f" ({len(fel)} fel)")
+sys.exit(1 if fel else 0)

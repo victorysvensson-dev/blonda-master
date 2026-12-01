@@ -1,0 +1,468 @@
+// BLONDA MASTER – Mac-appen. Samma gränssnitt som webben (ui/) i en WebView, och samma ljudkärna (core/) direkt i C++.
+// Appen läser ljudfiler, spelar dem genom kedjan, analyserar hela låten i bakgrunden och exporterar WAV.
+// Meddelandena till och från gränssnittet är desamma som webbens brygga använder (ui/bridge.js).
+#include <BinaryData.h>
+#include <juce_audio_devices/juce_audio_devices.h>
+#include <juce_audio_formats/juce_audio_formats.h>
+#include <juce_audio_utils/juce_audio_utils.h>
+#include <juce_gui_extra/juce_gui_extra.h>
+
+#include "master_core.h"
+
+#ifndef MASTER_VERSION
+ #define MASTER_VERSION "0.0.0"
+#endif
+
+#if JUCE_MAC
+bool masterSlappGenomWebbvyn(void* nativeView);   // app/mac_webbvy.mm
+#endif
+
+namespace bm = blonda::master;
+
+namespace {
+const char* mimeFor(const juce::String& file) {
+    const auto ext = file.fromLastOccurrenceOf(".", false, false).toLowerCase();
+    if (ext == "html") return "text/html; charset=utf-8";
+    if (ext == "css") return "text/css; charset=utf-8";
+    if (ext == "js") return "text/javascript; charset=utf-8";
+    if (ext == "woff2") return "font/woff2";
+    if (ext == "svg") return "image/svg+xml";
+    if (ext == "png") return "image/png";
+    return "application/octet-stream";
+}
+
+struct Lat {   // en inläst låt
+    juce::String id;
+    juce::AudioBuffer<float> buf;   // alltid två kanaler
+    double fs = 48000; int bits = 0; bool flyt = false; int ch = 2;
+    double oLufs = bm::kTyst, oTp = bm::kTyst, oLra = 0;
+};
+
+juce::var tal(double v) { return std::isfinite(v) ? juce::var(v) : juce::var(bm::kTyst); }
+}  // namespace
+
+// ============================================================================================ fönstrets innehåll
+class Huvud : public juce::Component, public juce::FileDragAndDropTarget, private juce::AudioIODeviceCallback, private juce::Timer {
+public:
+    Huvud()
+        : web(juce::WebBrowserComponent::Options {}
+                  .withBackend(juce::WebBrowserComponent::Options::Backend::webview2)
+                  .withWinWebView2Options(juce::WebBrowserComponent::Options::WinWebView2 {}.withUserDataFolder(
+                      juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("BLONDA MASTER")))
+                  .withNativeIntegrationEnabled()
+                  .withKeepPageLoadedWhenBrowserIsHidden()
+                  .withEventListener("master", [this](juce::var m) { franGranssnittet(m); })
+                  .withResourceProvider([this](const juce::String& u) { return resurs(u); })) {
+        format.registerBasicFormats();
+        motor.forbered(48000);
+        inL.resize(kIn); inR.resize(kIn); utL.resize(kUt); utR.resize(kUt);
+        addAndMakeVisible(web);
+        web.goToURL(juce::WebBrowserComponent::getResourceProviderRoot());
+        setSize(1280, 800);
+        const auto fel = enheter.initialiseWithDefaultDevices(0, 2);
+        if (fel.isNotEmpty()) startFel = fel;
+        enheter.addAudioCallback(this);
+        startTimerHz(30);
+    }
+    ~Huvud() override {
+        stopTimer();
+        ++omgang;
+        pool.removeAllJobs(true, 8000);
+        enheter.removeAudioCallback(this);
+    }
+    void resized() override { web.setBounds(getLocalBounds()); }
+    void paint(juce::Graphics& g) override { g.fillAll(juce::Colour(0xfff5f5f5)); }
+
+    // filer som appen startades med (läggs i listan när gränssnittet är redo)
+    void oppnaVidStart(const juce::StringArray& vagar) { if (redo) laggTill(vagar); else vidStart.addArray(vagar); }
+
+    // ---------------------------------------------------------------- filer släppta på fönstret
+    bool isInterestedInFileDrag(const juce::StringArray&) override { return true; }
+    void filesDropped(const juce::StringArray& slappta, int, int) override { laggTill(slappta); }
+
+private:
+    // ---------------------------------------------------------------- ljudet
+    void audioDeviceAboutToStart(juce::AudioIODevice* d) override {
+        const juce::SpinLock::ScopedLockType l(las);
+        enhetFs = d->getCurrentSampleRate();
+        rsL.reset(); rsR.reset(); kvar = 0;
+    }
+    void audioDeviceStopped() override {}
+    void audioDeviceIOCallbackWithContext(const float* const*, int, float* const* ut, int antalUt, int n, const juce::AudioIODeviceCallbackContext&) override {
+        juce::ScopedNoDenormals ingaDenormaler;
+        for (int c = 0; c < antalUt; ++c) if (ut[c]) juce::FloatVectorOperations::clear(ut[c], n);
+        const juce::SpinLock::ScopedTryLockType l(las);
+        if (!l.isLocked() || antalUt < 1 || enhetFs <= 0) return;   // en låt byts just nu: tyst det här blocket
+        const double kvot = motor.samplingsfrekvens() / enhetFs;
+        int gjort = 0;
+        while (gjort < n) {
+            const int m = juce::jmin(kUt, n - gjort);
+            if (std::abs(kvot - 1.0) < 1e-9) motor.process(utL.data(), utR.data(), m);
+            else {
+                // låten har en annan samplingsfrekvens än ljudkortet: lyssningen samplas om (exporten berörs inte)
+                const int behov = juce::jmin(kIn - kvar, (int)std::ceil(m * kvot) + 8 - kvar);
+                if (behov > 0) { motor.process(inL.data() + kvar, inR.data() + kvar, behov); kvar += behov; }
+                const int a = rsL.process(kvot, inL.data(), utL.data(), m);
+                rsR.process(kvot, inR.data(), utR.data(), m);
+                const int anvant = juce::jlimit(0, kvar, a);
+                kvar -= anvant;
+                if (kvar > 0) { std::memmove(inL.data(), inL.data() + anvant, (size_t)kvar * sizeof(float)); std::memmove(inR.data(), inR.data() + anvant, (size_t)kvar * sizeof(float)); }
+            }
+            if (antalUt >= 2 && ut[0] && ut[1]) { std::memcpy(ut[0] + gjort, utL.data(), (size_t)m * sizeof(float)); std::memcpy(ut[1] + gjort, utR.data(), (size_t)m * sizeof(float)); }
+            else if (ut[0]) for (int i = 0; i < m; ++i) ut[0][gjort + i] = 0.5f * (utL[(size_t)i] + utR[(size_t)i]);
+            gjort += m;
+        }
+    }
+
+    // ---------------------------------------------------------------- till gränssnittet
+    void skicka(const juce::var& m) { web.emitEventIfBrowserIsVisible("master", m); }
+    static juce::DynamicObject::Ptr medd(const char* t) { juce::DynamicObject::Ptr o = new juce::DynamicObject(); o->setProperty("t", t); return o; }
+    void fel(const juce::String& text) { auto o = medd("fel"); o->setProperty("fel", text); skicka(o.get()); }
+
+    void timerCallback() override {
+       #if JUCE_MAC
+        if (++webbvyRakna >= 30) { webbvyRakna = 0; if (auto* p = getPeer()) masterSlappGenomWebbvyn(p->getNativeHandle()); }
+       #endif
+        if (!redo) return;
+        if (analysOm > 0 && !exporterar && --analysOm == 0) analysera();   // medan en export pågår väntar analysen
+        double v[bm::Motor::mAntal]; motor.matvarden(v);
+        juce::Array<juce::var> va, sp, go;
+        for (double x : v) va.add(tal(x));
+        motor.mat.spektrum();
+        for (float x : motor.mat.band) sp.add((double)x);
+        for (float x : motor.mat.gon) go.add((double)x);
+        auto o = medd("m");
+        o->setProperty("v", va); o->setProperty("spec", sp); o->setProperty("gon", go); o->setProperty("gw", motor.mat.gw);
+        skicka(o.get());
+    }
+
+    std::optional<juce::WebBrowserComponent::Resource> resurs(const juce::String& url) {
+        auto path = url.fromFirstOccurrenceOf(juce::WebBrowserComponent::getResourceProviderRoot(), false, false);
+        if (path.isEmpty()) path = url;
+        path = path.upToFirstOccurrenceOf("?", false, false).trimCharactersAtStart("/");
+        if (path.isEmpty()) path = "index.html";
+        const auto fil = path.fromLastOccurrenceOf("/", false, false);
+        for (int i = 0; i < BinaryData::namedResourceListSize; ++i) {
+            if (fil != BinaryData::originalFilenames[i]) continue;
+            int size = 0;
+            const char* data = BinaryData::getNamedResource(BinaryData::namedResourceList[i], size);
+            if (data == nullptr) break;
+            std::vector<std::byte> bytes((size_t)size);
+            std::memcpy(bytes.data(), data, (size_t)size);
+            return juce::WebBrowserComponent::Resource { std::move(bytes), mimeFor(fil) };
+        }
+        return std::nullopt;
+    }
+
+    static juce::File sparfil() {
+        return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+           #if JUCE_MAC
+            .getChildFile("Application Support")
+           #endif
+            .getChildFile("BLONDA MASTER").getChildFile("session.json");
+    }
+
+    // ---------------------------------------------------------------- från gränssnittet
+    void franGranssnittet(const juce::var& m) {
+        const auto t = m["t"].toString();
+        if (t == "hello") {
+            redo = true;
+            auto o = medd("init");
+            o->setProperty("version", MASTER_VERSION);
+            o->setProperty("defs", juce::JSON::parse(juce::String(bm::defsJson())));
+            o->setProperty("web", false);
+            const auto f = sparfil();
+            o->setProperty("store", f.existsAsFile() ? juce::var(f.loadFileAsString()) : juce::var());
+            skicka(o.get());
+            if (startFel.isNotEmpty()) fel("The audio output could not be opened: " + startFel);
+            if (!vidStart.isEmpty()) { laggTill(vidStart); vidStart.clear(); }
+        } else if (t == "add") {
+            valjare = std::make_unique<juce::FileChooser>("Add audio files", juce::File(), "*.wav;*.wave;*.aif;*.aiff;*.aifc;*.flac;*.mp3;*.m4a;*.caf");
+            valjare->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::canSelectMultipleItems,
+                                 [this](const juce::FileChooser& fc) { juce::StringArray s; for (const auto& f : fc.getResults()) s.add(f.getFullPathName()); laggTill(s); });
+        } else if (t == "load") las_in(m["id"].toString());
+        else if (t == "remove") {
+            const auto id = m["id"].toString();
+            filer.erase(id.toStdString());
+            if (lat && lat->id == id) { ++omgang; bytLat(nullptr); }
+        } else if (t == "chain") {
+            const auto* slots = m["slots"].getArray(); const auto* order = m["order"].getArray();
+            if (slots == nullptr || order == nullptr || order->size() != 8) return;
+            for (int i = 0; i < juce::jmin(8, slots->size()); ++i) {
+                const auto& s = slots->getReference(i);
+                motor.sattPlugg(i, (int)s["typ"]);
+                if (const auto* p = s["p"].getArray()) for (int k = 0; k < juce::jmin(bm::kMaxParam, p->size()); ++k) motor.sattParam(i, k, (double)p->getReference(k));
+                motor.sattPa(i, (bool)s["on"]);
+            }
+            int o[8]; for (int i = 0; i < 8; ++i) o[i] = (int)order->getReference(i);
+            motor.sattOrdning(o);
+            analysOm = 18;
+        } else if (t == "p") { motor.sattParam((int)m["s"], (int)m["i"], (double)m["v"]); analysOm = 18; }
+        else if (t == "on") { motor.sattPa((int)m["s"], (bool)m["on"]); analysOm = 18; }
+        else if (t == "play") motor.spela((bool)m["on"]);
+        else if (t == "seek") motor.sok((long long)(double)m["pos"]);
+        else if (t == "loop") motor.sattSlinga((long long)(double)m["a"], (long long)(double)m["b"]);
+        else if (t == "ab") motor.lyssnaOriginal((bool)m["orig"]);
+        else if (t == "match") motor.sattMatch((bool)m["on"]);
+        else if (t == "reset") motor.nollaMatare();
+        else if (t == "export") exportera((int)m["bits"] == 16 ? 16 : 24);
+        else if (t == "kurva") {
+            double p[bm::kMaxParam] {};
+            if (const auto* a = m["p"].getArray()) for (int i = 0; i < juce::jmin(bm::kMaxParam, a->size()); ++i) p[i] = (double)a->getReference(i);
+            const int n = juce::jlimit(2, 512, (int)m["n"]);
+            const double fs = juce::jmax(8000.0, (double)m["fs"]);
+            juce::Array<juce::var> v;
+            for (int i = 0; i < n; ++i) v.add(bm::Ton::kurva(fs, p, 20.0 * std::pow(1000.0, (double)i / (n - 1))));
+            auto o = medd("kurva"); o->setProperty("id", m["id"]); o->setProperty("v", v); skicka(o.get());
+        } else if (t == "store") {
+            const auto f = sparfil();
+            f.getParentDirectory().createDirectory();
+            f.replaceWithText(m["json"].toString());
+        }
+    }
+
+    void laggTill(const juce::StringArray& vagar) {
+        juce::Array<juce::var> lista;
+        for (const auto& v : vagar) {
+            const juce::File f(v);
+            if (!f.existsAsFile()) continue;
+            const auto id = "f" + juce::String(++filNr);
+            filer[id.toStdString()] = f;
+            juce::DynamicObject::Ptr o = new juce::DynamicObject();
+            o->setProperty("id", id); o->setProperty("name", f.getFileName()); o->setProperty("size", (double)f.getSize());
+            lista.add(o.get());
+        }
+        if (lista.isEmpty()) return;
+        auto o = medd("tracks"); o->setProperty("list", lista); skicka(o.get());
+    }
+
+    // byter låt i motorn (ljudtråden väntar inte: den spelar tyst medan bytet pågår)
+    void bytLat(std::shared_ptr<Lat> ny) {
+        const juce::SpinLock::ScopedLockType l(las);
+        motor.spela(false);
+        if (ny) { motor.forbered(ny->fs); motor.sattLjud(ny->buf.getReadPointer(0), ny->buf.getReadPointer(1), ny->buf.getNumSamples()); }
+        else motor.sattLjud(nullptr, nullptr, 0);
+        motor.nollaLjud();
+        motor.sattMatchSkillnad(std::numeric_limits<double>::quiet_NaN());
+        rsL.reset(); rsR.reset(); kvar = 0;
+        lat = std::move(ny);
+    }
+
+    void inlastFel(const juce::String& id, const juce::String& text) {
+        auto o = medd("loaded"); o->setProperty("id", id); o->setProperty("ok", false); o->setProperty("err", text); skicka(o.get());
+    }
+
+    void las_in(const juce::String& id) {
+        const auto it = filer.find(id.toStdString());
+        if (it == filer.end()) { inlastFel(id, "The file is no longer available."); return; }
+        const juce::File f = it->second;
+        const int min = ++omgang;
+        analysOm = 0;
+        motor.spela(false);
+        juce::Component::SafePointer<Huvud> jag(this);
+        pool.addJob([this, jag, id, f, min] {
+            auto ny = std::make_shared<Lat>();
+            ny->id = id;
+            juce::String felText;
+            juce::Array<juce::var> toppar;
+            {
+                std::unique_ptr<juce::AudioFormatReader> r(format.createReaderFor(f));
+                if (r == nullptr) felText = "This file type cannot be read. Use WAV or AIFF.";
+                else if (r->lengthInSamples <= 0) felText = "The file is empty.";
+                else if (r->lengthInSamples > 0x7fffff00LL) felText = "The file is too long.";
+                else {
+                    const int n = (int)r->lengthInSamples;
+                    ny->fs = r->sampleRate; ny->bits = (int)r->bitsPerSample; ny->flyt = r->usesFloatingPointData; ny->ch = (int)r->numChannels;
+                    ny->buf.setSize(2, n);
+                    if (!r->read(&ny->buf, 0, n, 0, true, true)) felText = "The file could not be read.";
+                    else if (r->numChannels == 1) ny->buf.copyFrom(1, 0, ny->buf, 0, 0, n);
+                }
+            }
+            if (felText.isEmpty() && min == omgang.load()) {
+                // originalets mätvärden: hela låten genom en tom kedja
+                const int n = ny->buf.getNumSamples();
+                auto off = std::make_unique<bm::Offline>();
+                off->m.forbered(ny->fs);
+                off->start(ny->buf.getReadPointer(0), ny->buf.getReadPointer(1), n, nullptr, nullptr);
+                while (!off->klar()) { off->steg(65536); if (min != omgang.load()) return; }
+                ny->oLufs = off->m.mat.ls.integrerad(); ny->oTp = bm::lin2db(off->m.mat.tpMax); ny->oLra = off->m.mat.ls.lra();
+                // vågformens översikt: min och max per kolumn (mono)
+                const int W = 1600; const float* l = ny->buf.getReadPointer(0); const float* r = ny->buf.getReadPointer(1);
+                for (int x = 0; x < W; ++x) {
+                    const int a = (int)((long long)x * n / W), b = juce::jmax(a + 1, (int)((long long)(x + 1) * n / W));
+                    float mn = 1, mx = -1;
+                    for (int i = a; i < juce::jmin(b, n); ++i) { const float v = 0.5f * (l[i] + r[i]); mn = juce::jmin(mn, v); mx = juce::jmax(mx, v); }
+                    toppar.add((double)mn); toppar.add((double)mx);
+                }
+            }
+            juce::MessageManager::callAsync([jag, ny, felText, toppar, min, id] {
+                if (jag == nullptr || min != jag->omgang.load()) return;
+                if (felText.isNotEmpty()) { jag->inlastFel(id, felText); return; }
+                jag->bytLat(ny);
+                auto o = medd("loaded");
+                o->setProperty("id", id); o->setProperty("ok", true); o->setProperty("fs", ny->fs); o->setProperty("n", ny->buf.getNumSamples());
+                o->setProperty("bits", ny->bits); o->setProperty("flyt", ny->flyt); o->setProperty("ch", ny->ch);
+                juce::DynamicObject::Ptr og = new juce::DynamicObject();
+                og->setProperty("lufs", tal(ny->oLufs)); og->setProperty("tp", tal(ny->oTp)); og->setProperty("lra", tal(ny->oLra));
+                o->setProperty("orig", og.get()); o->setProperty("peaks", toppar);
+                jag->skicka(o.get());
+                if (std::abs(ny->fs - jag->enhetFs) > 0.5 && jag->enhetFs > 0)
+                    jag->fel("This track is " + juce::String(ny->fs / 1000.0, 1) + " kHz and the audio output runs at " + juce::String(jag->enhetFs / 1000.0, 1) + " kHz. Listening is resampled; the export is not affected.");
+            });
+        });
+    }
+
+    // kör hela låten genom kedjan i bakgrunden. ut == nullptr: bara mätning. Ger false om jobbet avbröts.
+    bool korAllt(bm::Offline& off, const Lat& l, juce::AudioBuffer<float>* ut, int min, const char* typ) {
+        const int n = l.buf.getNumSamples();
+        off.start(l.buf.getReadPointer(0), l.buf.getReadPointer(1), n, ut ? ut->getWritePointer(0) : nullptr, ut ? ut->getWritePointer(1) : nullptr);
+        juce::Component::SafePointer<Huvud> jag(this);
+        const auto id = l.id;
+        double senast = 0;
+        while (!off.klar()) {
+            const double p = (double)off.steg(32768) / (double)off.totalt();
+            if (min != omgang.load()) return false;
+            const double nu = juce::Time::getMillisecondCounterHiRes();
+            if (nu - senast > 60) {
+                senast = nu;
+                juce::MessageManager::callAsync([jag, id, p, typ, min] {
+                    if (jag == nullptr || min != jag->omgang.load()) return;
+                    auto o = medd(typ); o->setProperty("id", id); o->setProperty("state", "run"); o->setProperty("p", p); jag->skicka(o.get());
+                });
+            }
+        }
+        return true;
+    }
+
+    void analysera() {
+        if (!lat) return;
+        const int min = ++omgang;
+        auto l = lat;
+        auto off = std::make_shared<bm::Offline>();
+        off->m.forbered(l->fs); off->m.kopieraInstallningar(motor);
+        juce::Component::SafePointer<Huvud> jag(this);
+        pool.addJob([this, jag, l, off, min] {
+            if (!korAllt(*off, *l, nullptr, min, "full")) return;
+            const double lufs = off->m.mat.ls.integrerad(), tp = bm::lin2db(off->m.mat.tpMax), lra = off->m.mat.ls.lra();
+            juce::MessageManager::callAsync([jag, l, lufs, tp, lra, min] {
+                if (jag == nullptr || min != jag->omgang.load()) return;
+                jag->motor.sattMatchSkillnad(lufs > -70 && l->oLufs > -70 ? lufs - l->oLufs : std::numeric_limits<double>::quiet_NaN());
+                auto o = medd("full"); o->setProperty("id", l->id); o->setProperty("state", "done"); o->setProperty("p", 1.0);
+                o->setProperty("lufs", tal(lufs)); o->setProperty("tp", tal(tp)); o->setProperty("lra", tal(lra));
+                jag->skicka(o.get());
+            });
+        });
+    }
+
+    void exportFel(const juce::String& text) { auto o = medd("exp"); o->setProperty("state", "fel"); o->setProperty("fel", text); skicka(o.get()); }
+
+    void exportera(int bits) {
+        if (!lat) { exportFel("No track is loaded."); return; }
+        const auto it = filer.find(lat->id.toStdString());
+        const juce::File kalla = it != filer.end() ? it->second : juce::File();
+        const auto forslag = kalla.getParentDirectory().getChildFile(kalla.getFileNameWithoutExtension() + "_MASTER.wav");
+        valjare = std::make_unique<juce::FileChooser>("Export the master", forslag, "*.wav");
+        valjare->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting,
+                             [this, bits](const juce::FileChooser& fc) {
+            const auto mal = fc.getResult();
+            if (mal == juce::File() || !lat) { auto o = medd("exp"); o->setProperty("state", "avbrutet"); skicka(o.get()); return; }
+            analysOm = 0; exporterar = true;
+            const int min = ++omgang;
+            auto l = lat;
+            auto off = std::make_shared<bm::Offline>();
+            off->m.forbered(l->fs); off->m.kopieraInstallningar(motor);
+            juce::Component::SafePointer<Huvud> jag(this);
+            pool.addJob([this, jag, l, off, min, bits, mal] {
+                juce::AudioBuffer<float> ut(2, l->buf.getNumSamples());
+                juce::String felText;
+                if (!korAllt(*off, *l, &ut, min, "exp")) felText = "Interrupted.";
+                else {
+                    if (bits == 16) { uint32_t st = (uint32_t)juce::Time::currentTimeMillis() | 1u; bm::ditra16(ut.getWritePointer(0), ut.getNumSamples(), st); bm::ditra16(ut.getWritePointer(1), ut.getNumSamples(), st); }
+                    // skriv först till en fil bredvid och byt sedan namn, så att en halv fil aldrig ligger kvar under rätt namn
+                    const auto tmp = mal.getSiblingFile(mal.getFileName() + ".part");
+                    tmp.deleteFile();
+                    {
+                        std::unique_ptr<juce::OutputStream> strom = tmp.createOutputStream();
+                        if (strom == nullptr) felText = "The file could not be written there.";
+                        else {
+                            juce::WavAudioFormat wav;
+                            auto skrivare = wav.createWriterFor(strom, juce::AudioFormatWriterOptions {}.withSampleRate(l->fs).withNumChannels(2).withBitsPerSample(bits));
+                            if (skrivare == nullptr) felText = "The WAV file could not be created.";
+                            else if (!skrivare->writeFromAudioSampleBuffer(ut, 0, ut.getNumSamples())) felText = "Writing failed (is the disk full?).";
+                        }
+                    }
+                    if (felText.isEmpty() && !tmp.moveFileTo(mal)) felText = "The file could not be saved under that name.";
+                    if (felText.isNotEmpty()) tmp.deleteFile();
+                }
+                const double lufs = off->m.mat.ls.integrerad(), tp = bm::lin2db(off->m.mat.tpMax), lra = off->m.mat.ls.lra();
+                juce::MessageManager::callAsync([jag, l, felText, lufs, tp, lra, bits, mal] {
+                    if (jag == nullptr) return;
+                    jag->exporterar = false;
+                    if (felText.isNotEmpty()) { jag->exportFel(felText); return; }
+                    auto o = medd("exp"); o->setProperty("id", l->id); o->setProperty("state", "done"); o->setProperty("p", 1.0);
+                    o->setProperty("namn", mal.getFileName()); o->setProperty("bits", bits); o->setProperty("fs", l->fs);
+                    o->setProperty("lufs", tal(lufs)); o->setProperty("tp", tal(tp)); o->setProperty("lra", tal(lra));
+                    jag->skicka(o.get());
+                    jag->analysOm = 3;   // analysen avbröts av exporten: kör den igen
+                });
+            });
+        });
+    }
+
+    static constexpr int kUt = 4096, kIn = 4 * kUt + 64;
+    juce::WebBrowserComponent web;
+    juce::AudioDeviceManager enheter;
+    juce::AudioFormatManager format;
+    bm::Motor motor;
+    juce::SpinLock las;
+    std::shared_ptr<Lat> lat;
+    double enhetFs = 0;
+    juce::WindowedSincInterpolator rsL, rsR;
+    std::vector<float> inL, inR, utL, utR; int kvar = 0;
+    std::map<std::string, juce::File> filer; int filNr = 0;
+    std::atomic<int> omgang {0};   // ökas när ett nytt jobb startar: äldre jobb avbryts
+    int analysOm = 0;              // timerns steg kvar tills analysen körs (0 = ingen väntar)
+    bool redo = false, exporterar = false;
+    juce::String startFel;
+    juce::StringArray vidStart;
+    std::unique_ptr<juce::FileChooser> valjare;
+    juce::ThreadPool pool {1};
+    int webbvyRakna = 25;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(Huvud)
+};
+
+// ============================================================================================ appen
+class MasterApp : public juce::JUCEApplication {
+public:
+    const juce::String getApplicationName() override { return "BLONDA MASTER"; }
+    const juce::String getApplicationVersion() override { return MASTER_VERSION; }
+    bool moreThanOneInstanceAllowed() override { return false; }
+    void initialise(const juce::String& rad) override { fonster = std::make_unique<Fonster>(); oppna(rad); }
+    void anotherInstanceStarted(const juce::String& rad) override { oppna(rad); }
+    void shutdown() override { fonster = nullptr; }
+    void systemRequestedQuit() override { quit(); }
+
+private:
+    // ljudfiler på kommandoraden (t.ex. "Öppna med" i Finder)
+    void oppna(const juce::String& rad) {
+        juce::StringArray vagar;
+        for (const auto& a : juce::StringArray::fromTokens(rad, true)) { const auto v = a.unquoted(); if (juce::File::isAbsolutePath(v) && juce::File(v).existsAsFile()) vagar.add(v); }
+        if (!vagar.isEmpty() && fonster) if (auto* h = dynamic_cast<Huvud*>(fonster->getContentComponent())) h->oppnaVidStart(vagar);
+    }
+    class Fonster : public juce::DocumentWindow {
+    public:
+        Fonster() : DocumentWindow("BLONDA MASTER", juce::Colour(0xfff5f5f5), DocumentWindow::allButtons) {
+            setUsingNativeTitleBar(true);
+            setContentOwned(new Huvud(), true);
+            setResizable(true, false);
+            setResizeLimits(1000, 660, 6000, 4000);
+            centreWithSize(getWidth(), getHeight());
+            setVisible(true);
+        }
+        void closeButtonPressed() override { juce::JUCEApplication::getInstance()->systemRequestedQuit(); }
+    };
+    std::unique_ptr<Fonster> fonster;
+};
+
+START_JUCE_APPLICATION(MasterApp)

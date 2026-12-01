@@ -1,0 +1,296 @@
+// BLONDA MASTER – kärnan: en låt i minnet, en kedja med upp till åtta pluggar, mätare, A/B mot originalet
+// (med samma ljudstyrka om man vill) och rendering utanför realtid för export och analys.
+// Samma kod körs i Mac-appen (JUCE) och på webben (WebAssembly). Inget här allokerar minne medan ljudet går.
+#pragma once
+#include <atomic>
+#include <cstdint>
+#include <limits>
+#include "pluggar.h"
+
+namespace blonda { namespace master {
+
+class Motor {
+public:
+    static constexpr int kPlatser = 8;
+    static constexpr int kBlock = 256;
+    // mätvärdenas platser i matvarden()
+    enum { mLage, mSpelar, mMom, mKort, mInt, mLra, mTp, mTpMax, mPkL, mPkR, mKorr, mMatch, mLatens, mKlipp, mSlut, mKortFull,
+           mGr, mAntal = mGr + kPlatser };
+
+    Motor() {
+        for (int i = 0; i < kPlatser; ++i) for (int k = 0; k < kMaxParam; ++k) pl[i].p[k].store(0.0);
+        ordning.store(standardOrdning());
+        for (auto& v : mv) v.store(0.0);
+        torr.assign(2 * (size_t)kTorr, 0.0);
+    }
+
+    void forbered(double fs_) {
+        fs = fs_;
+        for (auto& s : pl) { s.ton.forbered(fs); s.tryck.forbered(fs); s.bredd.forbered(fs); s.tak.forbered(fs); s.aktivTyp = s.typ.load(); s.vat.satt(s.pa.load() ? 1.0 : 0.0); }
+        mat.forbered(fs); lsTorr.forbered(fs); lsMaster.forbered(fs);
+        vk = 1.0 - std::exp(-kDel / (fs * 0.008));
+        mk = 1.0 - std::exp(-(double)kBlock / (fs * 0.8));
+        nollaLjud();
+        publicera(0.0);   // mätvärdena ska vara rimliga (tyst) redan innan ljudet har gått en första gång
+    }
+    double samplingsfrekvens() const { return fs; }
+
+    // tömmer filter, fördröjningar och mätare (t.ex. vid ny låt eller före en rendering)
+    void nollaLjud() {
+        for (auto& s : pl) { s.ton.nolla(); s.tryck.nolla(); s.bredd.nolla(); s.tak.nolla(); }
+        std::fill(torr.begin(), torr.end(), 0.0); tw = 0;
+        mat.nolla(); lsTorr.nolla(); lsMaster.nolla();
+        gA = gB = 1.0;
+    }
+    void nollaMatare() { nollaM.store(true); }
+
+    // ------------------------------------------------------------------ låten (pekarna ägs av den som anropar)
+    void sattLjud(const float* l, const float* r, long long n) { ljL = l; ljR = r ? r : l; ljN = (l && n > 0) ? n : 0; lage.store(0); spelar.store(false); slut.store(false); }
+    void spela(bool on) { if (on && lage.load() >= ljN) lage.store(0); if (on) slut.store(false); spelar.store(on && ljN > 0); }
+    void sok(long long p) { lage.store(std::max(0LL, std::min(p, ljN))); slut.store(false); }
+    long long position() const { return lage.load(); }
+    void sattSlinga(long long a, long long b) { slB.store(0); slA.store(std::max(0LL, a)); slB.store(b > a ? std::min(b, ljN) : 0); }
+
+    // ------------------------------------------------------------------ kedjan
+    void sattPlugg(int plats, int typ) {
+        if (plats < 0 || plats >= kPlatser || typ < 0 || typ >= kAntalTyper) return;
+        const auto& d = pluggDef(typ);
+        for (int k = 0; k < kMaxParam; ++k) pl[plats].p[k].store(k < d.antal ? d.p[k].std : 0.0);
+        pl[plats].pa.store(true);
+        pl[plats].typ.store(typ);
+    }
+    void sattPa(int plats, bool on) { if (plats >= 0 && plats < kPlatser) pl[plats].pa.store(on); }
+    void sattParam(int plats, int i, double v) {
+        if (plats < 0 || plats >= kPlatser || i < 0 || i >= kMaxParam) return;
+        const auto& d = pluggDef(pl[plats].typ.load());
+        if (i < d.antal) v = std::min(d.p[i].max, std::max(d.p[i].min, v));
+        pl[plats].p[i].store(v);
+    }
+    double param(int plats, int i) const { return (plats >= 0 && plats < kPlatser && i >= 0 && i < kMaxParam) ? pl[plats].p[i].load() : 0.0; }
+    int typ(int plats) const { return (plats >= 0 && plats < kPlatser) ? pl[plats].typ.load() : 0; }
+    bool pa(int plats) const { return plats >= 0 && plats < kPlatser && pl[plats].pa.load(); }
+    // ordn[i] = vilken plats som ligger på läge i i kedjan (alla åtta, var och en en gång)
+    void sattOrdning(const int* ordn) {
+        uint32_t o = 0, sedd = 0;
+        for (int i = 0; i < kPlatser; ++i) { const int s = ordn[i] & 7; o |= (uint32_t)s << (3 * i); sedd |= 1u << s; }
+        if (sedd == 0xFF) ordning.store(o);
+    }
+    int platsPa(int lageIKedjan) const { return (int)((ordning.load() >> (3 * (lageIKedjan & 7))) & 7); }
+    void lyssnaOriginal(bool on) { original.store(on); }
+    // match: originalet och mastern spelas lika starkt vid A/B (påverkar aldrig export eller mätare).
+    // skillnad = masterns integrerade ljudstyrka minus originalets (LU). NaN = uppskatta medan det spelar.
+    void sattMatch(bool on) { match.store(on); }
+    void sattMatchSkillnad(double lu) { matchLu.store(lu); }
+    int latens() const { int d = 0; for (const auto& s : pl) if (s.typ.load() == kTak) d += s.tak.latens(); return d; }
+
+    // samma inställningar som en annan motor (för export och analys)
+    void kopieraInstallningar(const Motor& o) {
+        for (int i = 0; i < kPlatser; ++i) {
+            for (int k = 0; k < kMaxParam; ++k) pl[i].p[k].store(o.pl[i].p[k].load());
+            pl[i].pa.store(o.pl[i].pa.load()); pl[i].typ.store(o.pl[i].typ.load());
+        }
+        ordning.store(o.ordning.load());
+    }
+
+    // ------------------------------------------------------------------ realtid: n sampel ut
+    void process(float* ul, float* ur, int n) {
+        if (nollaM.exchange(false)) { mat.nolla(); }
+        int gjort = 0;
+        while (gjort < n) {
+            const int m = std::min(kBlock, n - gjort);
+            // läs låten
+            const long long start = lage.load();
+            long long p = start;
+            const bool sp = spelar.load() && ljN > 0;
+            const long long a = slA.load(), b = slB.load();
+            for (int i = 0; i < m; ++i) {
+                if (sp && p < ljN) { xl[i] = ljL[p]; xr[i] = ljR[p]; ++p; if (b > a && p >= b) p = a; }
+                else { xl[i] = 0; xr[i] = 0; }
+            }
+            if (sp) {
+                // har någon sökt under tiden gäller det nya läget (bytet misslyckas då med flit)
+                long long forv = start;
+                if (lage.compare_exchange_strong(forv, p) && p >= ljN) { spelar.store(false); slut.store(true); }
+            }
+            const int lat = latens();
+            for (int i = 0; i < m; ++i) {
+                torr[2 * (size_t)tw] = xl[i]; torr[2 * (size_t)tw + 1] = xr[i];
+                const int rd = (tw - lat) & (kTorr - 1);
+                dl[i] = torr[2 * (size_t)rd]; dr[i] = torr[2 * (size_t)rd + 1];
+                tw = (tw + 1) & (kTorr - 1);
+            }
+            kedja(xl, xr, m);
+            for (int i = 0; i < m; ++i) { lsTorr.tick(dl[i], dr[i]); lsMaster.tick(xl[i], xr[i]); }
+            // A/B och lika ljudstyrka
+            const bool orig = original.load();
+            double malA = 1, malB = 1;   // A = mastern, B = originalet
+            double skillnad = 0;
+            if (match.load()) {
+                skillnad = matchLu.load();
+                if (std::isnan(skillnad)) {
+                    const double a1 = lsMaster.kortvarig(), b1 = lsTorr.kortvarig();
+                    skillnad = (a1 > -60 && b1 > -60) ? a1 - b1 : 0.0;
+                }
+                skillnad = std::min(24.0, std::max(-24.0, skillnad));
+                if (skillnad > 0) malA = db2lin(-skillnad); else malB = db2lin(skillnad);
+            }
+            gA += mk * (malA - gA); gB += mk * (malB - gB);
+            const double g = orig ? gB : gA;
+            const double* hl = orig ? dl : xl; const double* hr = orig ? dr : xr;
+            for (int i = 0; i < m; ++i) {
+                mat.tick(hl[i], hr[i]);
+                ul[gjort + i] = (float)(hl[i] * g); ur[gjort + i] = (float)(hr[i] * g);
+            }
+            gjort += m;
+        }
+        publicera(lin2db(original.load() ? gB : gA));
+    }
+
+    // ------------------------------------------------------------------ utanför realtid: kedjan på givet ljud
+    // in får vara null (tystnad), ut får vara null (bara mätning). mata = false: mät inte de här samplen.
+    void rendera(const float* il, const float* ir, float* ul, float* ur, int n, bool mata = true) {
+        int gjort = 0;
+        while (gjort < n) {
+            const int m = std::min(kBlock, n - gjort);
+            for (int i = 0; i < m; ++i) { xl[i] = il ? il[gjort + i] : 0.0; xr[i] = ir ? ir[gjort + i] : (il ? il[gjort + i] : 0.0); }
+            kedja(xl, xr, m);
+            for (int i = 0; i < m; ++i) {
+                if (mata) mat.tick(xl[i], xr[i]);
+                if (ul) ul[gjort + i] = (float)xl[i];
+                if (ur) ur[gjort + i] = (float)xr[i];
+            }
+            gjort += m;
+        }
+    }
+
+    void matvarden(double* ut) const { for (int i = 0; i < mAntal; ++i) ut[i] = mv[i].load(); }
+    Matare mat;
+
+private:
+    struct Plats {
+        std::atomic<int> typ {0};
+        std::atomic<bool> pa {true};
+        std::atomic<double> p[kMaxParam];
+        int aktivTyp = 0;
+        Glid vat;            // 0 = förbi, 1 = på (glider, så att av/på inte knäpper)
+        Ton ton; Tryck tryck; Bredd bredd; Tak tak;
+    };
+    static uint32_t standardOrdning() { uint32_t o = 0; for (int i = 0; i < kPlatser; ++i) o |= (uint32_t)i << (3 * i); return o; }
+
+    void kedja(double* l, double* r, int n) {
+        const uint32_t o = ordning.load();
+        for (int k = 0; k < kPlatser; ++k) {
+            Plats& s = pl[(o >> (3 * k)) & 7];
+            const int t = s.typ.load();
+            if (t != s.aktivTyp) {
+                s.aktivTyp = t;
+                if (t == kTon) s.ton.forbered(fs); else if (t == kTryck) s.tryck.forbered(fs); else if (t == kBredd) s.bredd.forbered(fs); else if (t == kTak) s.tak.forbered(fs);
+                s.vat.satt(s.pa.load() ? 1.0 : 0.0);
+            }
+            if (t == kTom) continue;
+            double p[kMaxParam];
+            for (int i = 0; i < kMaxParam; ++i) p[i] = s.p[i].load();
+            const bool on = s.pa.load();
+            if (t == kTak) { s.tak.kor(l, r, n, p, on); continue; }
+            if (!on && s.vat.v <= 0.0) { s.vat.mal = 0.0; continue; }
+            for (int i = 0; i < n; ++i) { yl[i] = l[i]; yr[i] = r[i]; }
+            if (t == kTon) s.ton.kor(yl, yr, n, p); else if (t == kTryck) s.tryck.kor(yl, yr, n, p); else s.bredd.kor(yl, yr, n, p);
+            for (int i = 0; i < n; i += kDel) {
+                double w = s.vat.v;
+                s.vat.steg(on ? 1.0 : 0.0, vk);
+                if (!on && s.vat.v < 1e-4) s.vat.satt(0.0);
+                const int e = std::min(n, i + kDel);
+                const double steg = (s.vat.v - w) / (e - i);     // övergången glider sampel för sampel
+                for (int j = i; j < e; ++j) { w += steg; l[j] += w * (yl[j] - l[j]); r[j] += w * (yr[j] - r[j]); }
+            }
+            if (!on && s.vat.v <= 0.0) { if (t == kTon) s.ton.nolla(); else if (t == kTryck) s.tryck.nolla(); else s.bredd.nolla(); }
+        }
+    }
+
+    void publicera(double matchDb) {
+        mv[mLage].store((double)lage.load()); mv[mSpelar].store(spelar.load() ? 1.0 : 0.0);
+        mv[mMom].store(mat.ls.momentan()); mv[mKort].store(mat.ls.kortvarig()); mv[mInt].store(mat.ls.integrerad()); mv[mLra].store(mat.ls.lra());
+        mv[mTp].store(lin2db(mat.tpNu)); mv[mTpMax].store(lin2db(mat.tpMax)); mv[mPkL].store(lin2db(mat.pkL)); mv[mPkR].store(lin2db(mat.pkR));
+        mv[mKorr].store(mat.korrelation()); mv[mMatch].store(matchDb); mv[mLatens].store((double)latens()); mv[mKlipp].store((double)mat.klipp);
+        mv[mSlut].store(slut.load() ? 1.0 : 0.0); mv[mKortFull].store(mat.ls.kortFull() ? 1.0 : 0.0);
+        for (int i = 0; i < kPlatser; ++i) {
+            Plats& s = pl[i];
+            double g = 0;
+            if (s.aktivTyp == kTryck) g = s.pa.load() ? s.tryck.tagGr() : 0.0; else if (s.aktivTyp == kTak) g = s.tak.tagGr();
+            mv[mGr + i].store(g);
+        }
+    }
+
+    static constexpr int kTorr = 16384;
+    double fs = 48000;
+    Plats pl[kPlatser];
+    std::atomic<uint32_t> ordning {0};
+    const float* ljL = nullptr; const float* ljR = nullptr; long long ljN = 0;
+    std::atomic<long long> lage {0}, slA {0}, slB {0};
+    std::atomic<bool> spelar {false}, slut {false}, original {false}, match {false}, nollaM {false};
+    std::atomic<double> matchLu {std::numeric_limits<double>::quiet_NaN()};
+    double xl[kBlock], xr[kBlock], yl[kBlock], yr[kBlock], dl[kBlock], dr[kBlock];
+    std::vector<double> torr; int tw = 0;
+    Ljudstyrka lsTorr, lsMaster;
+    double vk = 0.1, mk = 0.01, gA = 1, gB = 1;
+    std::atomic<double> mv[mAntal];
+};
+
+// ---------------------------------------------------------------------------------------- hela låten utanför realtid
+// Kör kedjan över hela låten i steg (så att den som anropar kan visa hur långt det har gått och avbryta).
+// Kedjans fördröjning tas bort, så att resultatet ligger exakt i takt med originalet och är lika långt.
+class Offline {
+public:
+    Motor m;
+    void start(const float* l, const float* r, long long n, float* utL, float* utR) {
+        il = l; ir = r ? r : l; N = n; ul = utL; ur = utR; i = 0; lat = m.latens();
+        m.nollaLjud();
+    }
+    // bearbetar högst 'max' sampel; ger hur många som är klara av totalt()
+    long long steg(long long max) {
+        float sl[Motor::kBlock], sr[Motor::kBlock];
+        long long kvar = std::min(max, totalt() - i);
+        while (kvar > 0) {
+            const int c = (int)std::min<long long>(Motor::kBlock, kvar);
+            // in: låten, sedan tystnad medan fördröjningen töms
+            const long long inKvar = N - i;
+            const float* a = nullptr; const float* b = nullptr;
+            float tl[Motor::kBlock], tr[Motor::kBlock];
+            if (inKvar >= c) { a = il + i; b = ir + i; }
+            else if (inKvar > 0) { for (int k = 0; k < c; ++k) { tl[k] = k < inKvar ? il[i + k] : 0.0f; tr[k] = k < inKvar ? ir[i + k] : 0.0f; } a = tl; b = tr; }
+            // de första 'lat' samplen ut är bara fördröjningen: de mäts inte och skrivs inte
+            if (i >= lat) {
+                m.rendera(a, b, ul ? sl : nullptr, ul ? sr : nullptr, c, true);
+                if (ul) for (int k = 0; k < c; ++k) { ul[i - lat + k] = sl[k]; ur[i - lat + k] = sr[k]; }
+            } else {
+                const int forst = (int)std::min<long long>(c, lat - i);   // dela blocket vid gränsen
+                m.rendera(a, b, nullptr, nullptr, forst, false);
+                if (c > forst) {
+                    m.rendera(a ? a + forst : nullptr, b ? b + forst : nullptr, ul ? sl : nullptr, ul ? sr : nullptr, c - forst, true);
+                    if (ul) for (int k = 0; k < c - forst; ++k) { ul[k] = sl[k]; ur[k] = sr[k]; }
+                }
+            }
+            i += c; kvar -= c;
+        }
+        return i;
+    }
+    long long totalt() const { return N + lat; }
+    bool klar() const { return i >= totalt(); }
+private:
+    const float* il = nullptr; const float* ir = nullptr; float* ul = nullptr; float* ur = nullptr;
+    long long N = 0, i = 0; int lat = 0;
+};
+
+// ---------------------------------------------------------------------------------------- 16 bitar med dither
+// TPDF-dither (triangelfördelat brus, ±1 steg) och avrundning till 16-bitarssteg. Resultatet är flyttal på rutnätet.
+inline void ditra16(float* x, long long n, uint32_t& tillstand) {
+    auto slump = [&]() { tillstand = tillstand * 1664525u + 1013904223u; return (double)(tillstand >> 8) / 16777216.0; };
+    for (long long i = 0; i < n; ++i) {
+        const double d = slump() - slump();
+        double v = std::floor((double)x[i] * 32768.0 + d + 0.5);
+        v = std::min(32767.0, std::max(-32768.0, v));
+        x[i] = (float)(v / 32768.0);
+    }
+}
+
+}}  // namespace

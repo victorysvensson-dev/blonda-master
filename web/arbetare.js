@@ -1,0 +1,201 @@
+// BLONDA MASTER – arbetaren (Web Worker): läser ljudfiler, analyserar och exporterar utanför realtid.
+// Kör samma ljudkärna (master.wasm) som ljudtråden, så exporten blir exakt det som hörs.
+"use strict";
+
+let e = null;           // wasm-exporterna
+let fs = 0;             // den inlästa låtens samplingsfrekvens
+let pl = 0, pr = 0, N = 0;
+let omgang = 0;         // ökas när ett nytt jobb startar: äldre jobb avbryts
+
+const vila = () => new Promise((r) => setTimeout(r, 0));
+const f32 = (p, n) => new Float32Array(e.memory.buffer, p, n);
+
+async function start(wasm) {
+  const noop = () => 0;
+  const { instance } = await WebAssembly.instantiate(wasm, { wasi_snapshot_preview1: { fd_close: noop, fd_seek: noop, fd_write: noop } });
+  e = instance.exports; e._initialize(); e.mm_init(48000);
+}
+
+// ---------------------------------------------------------------------------------------- WAV in
+// Läser PCM 8/16/24/32 bitar och flyttal 32/64 bitar, även WAVE_FORMAT_EXTENSIBLE. Ger null om filen inte är WAV.
+function lasWav(buf) {
+  const d = new DataView(buf);
+  const txt = (o) => String.fromCharCode(d.getUint8(o), d.getUint8(o + 1), d.getUint8(o + 2), d.getUint8(o + 3));
+  if (buf.byteLength < 44 || txt(0) !== "RIFF" || txt(8) !== "WAVE") return null;
+  let o = 12, fmt = null, data = null;
+  while (o + 8 <= buf.byteLength) {
+    const id = txt(o), len = d.getUint32(o + 4, true);
+    if (id === "fmt ") {
+      let tag = d.getUint16(o + 8, true);
+      const ch = d.getUint16(o + 10, true), sr = d.getUint32(o + 12, true), bits = d.getUint16(o + 22, true);
+      if (tag === 0xfffe && len >= 26) tag = d.getUint16(o + 32, true);   // extensible: riktiga formatet i GUID:ens början
+      fmt = { tag, ch, sr, bits };
+    } else if (id === "data") { data = { o: o + 8, len: Math.min(len, buf.byteLength - o - 8) }; break; }
+    o += 8 + len + (len & 1);
+  }
+  if (!fmt || !data) throw new Error("The WAV file has no audio in it.");
+  if (!(fmt.tag === 1 || fmt.tag === 3)) throw new Error("This WAV uses a compressed format. Use PCM or float WAV.");
+  const bps = fmt.bits >> 3, ch = fmt.ch;
+  if (ch < 1 || bps < 1) throw new Error("The WAV header is damaged.");
+  const n = Math.floor(data.len / (bps * ch));
+  const l = new Float32Array(n), r = new Float32Array(n);
+  const u8 = new Uint8Array(buf, data.o, n * bps * ch);
+  const c2 = ch > 1 ? 1 : 0;   // höger = kanal 2 om den finns, annars samma som vänster
+  let las;
+  if (fmt.tag === 3 && fmt.bits === 32) las = (p) => d.getFloat32(data.o + p, true);
+  else if (fmt.tag === 3 && fmt.bits === 64) las = (p) => d.getFloat64(data.o + p, true);
+  else if (fmt.bits === 16) las = (p) => ((u8[p] | (u8[p + 1] << 8)) << 16 >> 16) / 32768;
+  else if (fmt.bits === 24) las = (p) => ((u8[p] | (u8[p + 1] << 8) | (u8[p + 2] << 16)) << 8 >> 8) / 8388608;
+  else if (fmt.bits === 32) las = (p) => (u8[p] | (u8[p + 1] << 8) | (u8[p + 2] << 16) | (u8[p + 3] << 24)) / 2147483648;
+  else if (fmt.bits === 8) las = (p) => (u8[p] - 128) / 128;
+  else throw new Error("Unsupported bit depth: " + fmt.bits);
+  const steg = bps * ch;
+  for (let i = 0, p = 0; i < n; i++, p += steg) { l[i] = las(p); r[i] = las(p + c2 * bps); }
+  return { l, r, fs: fmt.sr, bits: fmt.bits, flyt: fmt.tag === 3, ch };
+}
+
+// AIFF och AIFF-C utan komprimering (stor eller liten byteordning). Ger null om filen inte är AIFF.
+function lasAiff(buf) {
+  const d = new DataView(buf);
+  const txt = (o) => String.fromCharCode(d.getUint8(o), d.getUint8(o + 1), d.getUint8(o + 2), d.getUint8(o + 3));
+  if (buf.byteLength < 54 || txt(0) !== "FORM" || (txt(8) !== "AIFF" && txt(8) !== "AIFC")) return null;
+  let o = 12, comm = null, ssnd = null;
+  while (o + 8 <= buf.byteLength) {
+    const id = txt(o), len = d.getUint32(o + 4, false);
+    if (id === "COMM") {
+      const ch = d.getInt16(o + 8, false), n = d.getUint32(o + 10, false), bits = d.getInt16(o + 14, false);
+      const exp = d.getUint16(o + 16, false) & 0x7fff, hi = d.getUint32(o + 18, false), lo = d.getUint32(o + 22, false);
+      const sr = (hi * 4294967296 + lo) * Math.pow(2, exp - 16383 - 63);   // 80-bitars flyttal
+      const typ = txt(8) === "AIFC" && len >= 22 ? txt(o + 26) : "NONE";
+      comm = { ch, n, bits, sr: Math.round(sr), typ };
+    } else if (id === "SSND") { ssnd = { o: o + 16 + d.getUint32(o + 8, false), len: len - 8 }; }
+    o += 8 + len + (len & 1);
+  }
+  if (!comm || !ssnd) throw new Error("The AIFF file has no audio in it.");
+  const liten = comm.typ === "sowt";
+  if (!(comm.typ === "NONE" || liten || comm.typ === "twos")) throw new Error("This AIFF uses a compressed format. Use plain PCM.");
+  const bps = (comm.bits + 7) >> 3, ch = comm.ch;
+  if (ch < 1 || bps < 1 || bps > 4) throw new Error("Unsupported AIFF bit depth: " + comm.bits);
+  const n = Math.min(comm.n, Math.floor((buf.byteLength - ssnd.o) / (bps * ch)));
+  const l = new Float32Array(n), r = new Float32Array(n), u8 = new Uint8Array(buf, ssnd.o, n * bps * ch);
+  const skala = 1 / Math.pow(2, 8 * bps - 1), skift = 32 - 8 * bps;
+  const las = liten
+    ? (p) => { let v = 0; for (let k = bps - 1; k >= 0; k--) v = (v << 8) | u8[p + k]; return ((v << skift) >> skift) * skala; }
+    : (p) => { let v = 0; for (let k = 0; k < bps; k++) v = (v << 8) | u8[p + k]; return ((v << skift) >> skift) * skala; };
+  const steg = bps * ch, c2 = ch > 1 ? bps : 0;
+  for (let i = 0, p = 0; i < n; i++, p += steg) { l[i] = las(p); r[i] = las(p + c2); }
+  return { l, r, fs: comm.sr, bits: comm.bits, flyt: false, ch };
+}
+
+// ---------------------------------------------------------------------------------------- WAV ut
+function skrivWav(l, r, sr, bits) {
+  const n = l.length, bps = bits >> 3, len = n * 2 * bps;
+  const buf = new ArrayBuffer(44 + len), d = new DataView(buf), u8 = new Uint8Array(buf);
+  const txt = (o, s) => { for (let i = 0; i < 4; i++) u8[o + i] = s.charCodeAt(i); };
+  txt(0, "RIFF"); d.setUint32(4, 36 + len, true); txt(8, "WAVE"); txt(12, "fmt "); d.setUint32(16, 16, true);
+  d.setUint16(20, 1, true); d.setUint16(22, 2, true); d.setUint32(24, sr, true); d.setUint32(28, sr * 2 * bps, true);
+  d.setUint16(32, 2 * bps, true); d.setUint16(34, bits, true); txt(36, "data"); d.setUint32(40, len, true);
+  let p = 44;
+  if (bits === 16) {
+    for (let i = 0; i < n; i++) {   // redan avrundat till 16-bitarssteg av kärnans dither
+      let a = Math.round(l[i] * 32768), b = Math.round(r[i] * 32768);
+      a = a > 32767 ? 32767 : a < -32768 ? -32768 : a; b = b > 32767 ? 32767 : b < -32768 ? -32768 : b;
+      u8[p++] = a & 255; u8[p++] = (a >> 8) & 255; u8[p++] = b & 255; u8[p++] = (b >> 8) & 255;
+    }
+  } else {
+    for (let i = 0; i < n; i++) {
+      let a = Math.round(l[i] * 8388608), b = Math.round(r[i] * 8388608);
+      a = a > 8388607 ? 8388607 : a < -8388608 ? -8388608 : a; b = b > 8388607 ? 8388607 : b < -8388608 ? -8388608 : b;
+      u8[p++] = a & 255; u8[p++] = (a >> 8) & 255; u8[p++] = (a >> 16) & 255; u8[p++] = b & 255; u8[p++] = (b >> 8) & 255; u8[p++] = (b >> 16) & 255;
+    }
+  }
+  return buf;
+}
+
+// ---------------------------------------------------------------------------------------- kedjan och jobben
+function sattKedja(k) {
+  for (let i = 0; i < 8; i++) {
+    const s = k && k.slots[i] ? k.slots[i] : { typ: 0, on: true, p: [] };
+    e.mm_plugg(i, s.typ | 0);
+    for (let j = 0; j < s.p.length; j++) e.mm_param(i, j, s.p[j]);
+    e.mm_pa(i, s.on ? 1 : 0);
+  }
+  e.mm_ordning(...(k ? k.order : [0, 1, 2, 3, 4, 5, 6, 7]));
+}
+
+// kör hela låten genom kedjan i bitar; ger null om ett nyare jobb tog över
+async function kor(kedja, ul, ur, min, framsteg) {
+  sattKedja(kedja);
+  e.mm_off_start(pl, pr, N, ul, ur);
+  const tot = e.mm_off_totalt(), bit = Math.max(4096, Math.round(fs / 2));
+  let klart = 0, senast = 0;
+  while (klart < tot) {
+    klart = e.mm_off_steg(bit);
+    const nu = performance.now();
+    if (nu - senast > 40) { senast = nu; framsteg(klart / tot); await vila(); if (min !== omgang) return null; }
+  }
+  const r = new Float64Array(e.memory.buffer, e.mm_off_resultat(), 4);
+  return { lufs: r[0], tp: r[1], lra: r[2], klipp: r[3] };
+}
+
+function toppar(W) {   // vågformens översikt: min och max per kolumn (mono)
+  const l = f32(pl, N), r = f32(pr, N), ut = new Float32Array(2 * W);
+  for (let x = 0; x < W; x++) {
+    const a = Math.floor((x * N) / W), b = Math.max(a + 1, Math.floor(((x + 1) * N) / W));
+    let mn = 1, mx = -1;
+    for (let i = a; i < b; i++) { const v = 0.5 * (l[i] + r[i]); if (v < mn) mn = v; if (v > mx) mx = v; }
+    ut[2 * x] = mn; ut[2 * x + 1] = mx;
+  }
+  return ut;
+}
+
+function fria() { if (pl) e.mm_free(pl); if (pr) e.mm_free(pr); pl = pr = 0; N = 0; }
+
+onmessage = async (ev) => {
+  const m = ev.data;
+  try {
+    if (m.t === "start") { await start(m.wasm); postMessage({ t: "redo" }); return; }
+    if (m.t === "fil") {
+      // läs filen; WAV tolkas här (exakt, utan omsampling), annat skickas tillbaka för avkodning i webbläsaren
+      const min = ++omgang;
+      const buf = m.buf || (await m.fil.arrayBuffer());
+      let ljud = m.ljud || lasWav(buf) || lasAiff(buf);
+      if (!ljud) { postMessage({ t: "avkoda", id: m.id, buf }, [buf]); return; }
+      if (!ljud.l.length) throw new Error("The file is empty.");
+      fria();
+      fs = ljud.fs; N = ljud.l.length;
+      e.mm_init(fs);
+      pl = e.mm_alloc(N); pr = e.mm_alloc(N);
+      if (!pl || !pr) { fria(); throw new Error("Not enough memory for this file."); }
+      f32(pl, N).set(ljud.l); f32(pr, N).set(ljud.r);
+      const orig = await kor(null, 0, 0, min, () => {});
+      if (!orig) return;
+      postMessage({ t: "inlast", id: m.id, fs, n: N, bits: ljud.bits, flyt: !!ljud.flyt, ch: ljud.ch, orig, peaks: toppar(1600), l: ljud.l, r: ljud.r }, [ljud.l.buffer, ljud.r.buffer]);
+      return;
+    }
+    if (m.t === "analys") {
+      if (!N) return;
+      const min = ++omgang;
+      const res = await kor(m.kedja, 0, 0, min, (p) => postMessage({ t: "full", id: m.id, state: "run", p }));
+      if (res) postMessage({ t: "full", id: m.id, state: "done", p: 1, ...res });
+      return;
+    }
+    if (m.t === "export") {
+      if (!N) return;
+      const min = ++omgang;
+      const ul = e.mm_alloc(N), ur = e.mm_alloc(N);
+      if (!ul || !ur) { if (ul) e.mm_free(ul); if (ur) e.mm_free(ur); throw new Error("Not enough memory to export this file."); }
+      const res = await kor(m.kedja, ul, ur, min, (p) => postMessage({ t: "exp", id: m.id, state: "run", p }));
+      if (res) {
+        if (m.bits === 16) { e.mm_ditra16(ul, N); e.mm_ditra16(ur, N); }
+        const wav = skrivWav(f32(ul, N), f32(ur, N), fs, m.bits === 16 ? 16 : 24);
+        postMessage({ t: "exp", id: m.id, state: "done", p: 1, wav, bits: m.bits === 16 ? 16 : 24, fs, ...res }, [wav]);
+      }
+      e.mm_free(ul); e.mm_free(ur);
+      return;
+    }
+    if (m.t === "tom") { ++omgang; fria(); return; }
+  } catch (err) {
+    postMessage({ t: "fel", id: m.id, jobb: m.t, fel: String((err && err.message) || err) });
+  }
+};

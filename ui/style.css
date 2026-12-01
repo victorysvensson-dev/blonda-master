@@ -57,7 +57,7 @@ main > section { min-height: 0; min-width: 0; }
 #tips { padding: 14px 16px; color: var(--mute); font-size: 9px; line-height: 1.7; border-top: 1px solid var(--line); }
 
 /* ---------------------------------------------------------------- mitten */
-#mitt { display: grid; grid-template-rows: 124px 52px 78px minmax(0, 1fr) 112px; }
+#mitt { display: grid; grid-template-rows: 124px minmax(52px, auto) 78px minmax(0, 1fr) 112px; }
 #mitt > div { border-bottom: 1px solid var(--line); min-height: 0; min-width: 0; }
 #mitt > div:last-child { border-bottom: 0; }
 #vag { position: relative; }
@@ -68,7 +68,7 @@ main > section { min-height: 0; min-width: 0; }
 #tom .t2 { color: var(--mute); letter-spacing: .08em; }
 .har #tom { display: none; }
 
-#transport { display: flex; align-items: center; gap: 14px; padding: 0 16px; }
+#transport { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 14px; padding: 10px 16px; }   /* bryter rad i smala fönster */
 .rund { width: 32px; height: 32px; border-radius: 50%; border: 1px solid var(--ink); display: grid; place-items: center; flex: none; }
 .rund .st { display: none; }
 .rund .pl, .rund .st { fill: currentColor; stroke: none; }

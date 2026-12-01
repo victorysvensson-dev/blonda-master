@@ -330,6 +330,111 @@ int main() {
         }
     }
 
+    // ------------------------------------------------------------ 9. KLIPP, VÄRME, BAND
+    auto ton = [](double fs, const std::vector<float>& x, double f) {   // nivån (dB) hos en ton i x, mätt över hela sekunder
+        double re = 0, im = 0; const size_t n = (x.size() / (size_t)fs) * (size_t)fs;
+        for (size_t i = 0; i < n; ++i) { re += x[x.size() - n + i] * std::cos(2 * kPi * f * (double)i / fs); im += x[x.size() - n + i] * std::sin(2 * kPi * f * (double)i / fs); }
+        return lin2db(2.0 * std::sqrt(re * re + im * im) / (double)n);
+    };
+    auto korKedja = [](double fs, int typ, std::initializer_list<std::pair<int, double>> pp, const std::vector<float>& a, const std::vector<float>& b, std::vector<float>& ul, std::vector<float>& ur) {
+        Offline o; o.m.forbered(fs); o.m.sattPlugg(0, typ);
+        for (auto [i, v] : pp) o.m.sattParam(0, i, v);
+        ul.resize(a.size()); ur.resize(a.size());
+        o.start(a.data(), b.data(), (long long)a.size(), ul.data(), ur.data()); while (!o.klar()) o.steg(8191);
+        return o.m.latens();
+    };
+    {
+        const double fs = 48000; const size_t N = 96000;
+        std::vector<float> a(N), b(N), ul, ur;
+        for (size_t i = 0; i < N; ++i) { a[i] = 0.5f * brus(rng); b[i] = 0.5f * brus(rng); }
+        for (auto& v : a) v = std::max(-0.9f, std::min(0.9f, v));
+        for (auto& v : b) v = std::max(-0.9f, std::min(0.9f, v));
+        // under taket: exakt orört och i takt (bara skillnaden går genom filtren)
+        int lat = korKedja(fs, kKlipp, {{1, 0.0}}, a, b, ul, ur);
+        double d = 0; for (size_t i = 0; i < N; ++i) d = std::max(d, (double)std::abs(ul[i] - a[i]) + std::abs(ur[i] - b[i]));
+        krav(d < 1e-6 && lat == Form4::kK, "KLIPP under taket: exakt orört och i takt (skillnad %.1e, fördröjning %d sampel borttagen)", d, lat);
+        // hårt klipp av en 5 kHz-ton, 12 dB över taket
+        auto s = sinus(fs, 5000, -6, 3);
+        korKedja(fs, kKlipp, {{0, 12.0}, {1, -6.0}, {2, 0.0}}, s, s, ul, ur);
+        double pk = 0; for (size_t i = 4800; i < ul.size(); ++i) pk = std::max(pk, (double)std::abs(ul[i]));
+        const double grund = ton(fs, ul, 5000), h3 = ton(fs, ul, 15000), vikt = ton(fs, ul, 13000);
+        // utan översampling viks övertonen vid 35 kHz ner till 13 kHz, ungefär -17 dB under grundtonen.
+        // (Bandbegränsningen gör att toppen hamnar något över taket: det är TAK som håller den sanna toppen.)
+        krav(pk < db2lin(-6.0) * 1.2 && h3 - grund > -16 && vikt - grund < -50,
+             "KLIPP hårt: topp %.2f dBFS (tak -6), tredje övertonen %.1f dB, falsk ton vid 13 kHz %.1f dB under grundtonen (utan översampling: -17)", lin2db(pk), h3 - grund, vikt - grund);
+        // mjukt: mycket svagare höga övertoner än hårt (nionde övertonen av 1 kHz)
+        auto s1 = sinus(fs, 1000, -6, 3);
+        korKedja(fs, kKlipp, {{0, 6.0}, {1, -6.0}, {2, 100.0}}, s1, s1, ul, ur);
+        const double h9mjuk = ton(fs, ul, 9000) - ton(fs, ul, 1000);
+        korKedja(fs, kKlipp, {{0, 6.0}, {1, -6.0}, {2, 0.0}}, s1, s1, ul, ur);
+        const double h9hard = ton(fs, ul, 9000) - ton(fs, ul, 1000);
+        krav(h9mjuk < h9hard - 10, "KLIPP mjukt ger mycket svagare höga övertoner än hårt (nionde övertonen %.1f mot %.1f dB)", h9mjuk, h9hard);
+    }
+    {
+        const double fs = 48000; const size_t N = 96000;
+        std::vector<float> a(N), b(N), ul, ur;
+        for (size_t i = 0; i < N; ++i) { a[i] = 0.3f * brus(rng); b[i] = 0.3f * brus(rng); }
+        korKedja(fs, kVarme, {}, a, b, ul, ur);
+        double d = 0; for (size_t i = 0; i < N; ++i) d = std::max(d, (double)std::abs(ul[i] - a[i]) + std::abs(ur[i] - b[i]));
+        krav(d < 1e-6, "V\u00c4RME med DRIVE på noll ändrar inte ljudet (%.1e)", d);
+        auto svag = sinus(fs, 1000, -50, 3), stark = sinus(fs, 1000, -6, 3);
+        korKedja(fs, kVarme, {{0, 12.0}}, svag, svag, ul, ur);
+        const double nivaSvag = ton(fs, ul, 1000);
+        korKedja(fs, kVarme, {{0, 12.0}}, stark, stark, ul, ur);
+        const double g1 = ton(fs, ul, 1000), h2 = ton(fs, ul, 2000) - g1, h3 = ton(fs, ul, 3000) - g1;
+        double dc = 0; for (size_t i = ul.size() / 2; i < ul.size(); ++i) dc += ul[i]; dc /= (double)(ul.size() / 2);
+        krav(nara(nivaSvag, -50.0, 0.1) && g1 < -6.2 && h2 > -60 && h2 < -15 && h3 > -45 && h3 < -8 && std::abs(dc) < 1e-3,
+             "V\u00c4RME +12 dB: svagt ljud orört (%.2f dB), starkt mättas (%.2f dB), andra övertonen %.1f dB, tredje %.1f dB, ingen likspänning (%.1e)", nivaSvag, g1, h2, h3, dc);
+    }
+    {
+        const double fs = 48000;
+        std::vector<float> ul, ur;
+        // i vila: rak frekvensgång (banden summerar till ett allpassfilter)
+        double storst = 0;
+        for (double f : {30.0, 80.0, 150.0, 400.0, 1000.0, 3000.0, 6000.0, 12000.0, 18000.0}) {
+            auto s = sinus(fs, f, -12, 3);
+            korKedja(fs, kBand, {}, s, s, ul, ur);
+            storst = std::max(storst, std::abs(ton(fs, ul, f) + 12.0));
+        }
+        krav(storst < 0.02, "BAND i vila: rak frekvensgång 30 Hz–18 kHz (största avvikelse %.3f dB)", storst);
+        // basen pressas, diskanten rörs inte
+        std::vector<float> s(144000);
+        for (size_t i = 0; i < s.size(); ++i) { const double t = (double)i / fs; s[i] = (float)(db2lin(-10) * std::sin(2 * kPi * 60 * t) + db2lin(-20) * std::sin(2 * kPi * 8000 * t)); }
+        korKedja(fs, kBand, {{2, -30.0}, {5, 4.0}}, s, s, ul, ur);
+        const double bas = ton(fs, ul, 60), disk = ton(fs, ul, 8000);
+        // 60 Hz: effektivvärde -13 dB, 17 över tröskeln, 4:1 -> 12,75 dB sänkning
+        krav(nara(bas, -10.0 - 12.75, 1.5) && nara(disk, -20.0, 0.1), "BAND: basen över tröskeln sänks till %.2f dB (räknat -22,75; mätningen av en så låg ton vaggar lite), diskanten ligger kvar på %.2f dB", bas, disk);
+        korKedja(fs, kBand, {{10, 3.0}}, s, s, ul, ur);
+        krav(nara(ton(fs, ul, 8000), -17.0, 0.1) && nara(ton(fs, ul, 60), -10.0, 0.05), "BAND: HIGH GAIN +3 dB lyfter bara diskanten (%.2f och %.2f dB)", ton(fs, ul, 8000), ton(fs, ul, 60));
+    }
+    {   // alla sju pluggar i rad: export = uppspelning, fördröjningen stämmer, och taket håller
+        const double fs = 48000; const size_t N = 144000;
+        std::vector<float> a(N), b(N);
+        Biquad lp[4]; const Koeff k = lagpass(fs, 16000, 0.7071);
+        for (size_t i = 0; i < N; ++i) {
+            const double t = (double)i / fs;
+            double v = 0.5 * std::exp(-8.0 * std::fmod(t, 0.5)) * std::sin(2 * kPi * 55 * t) + 0.2 * std::sin(2 * kPi * 440 * t) + 0.15 * std::sin(2 * kPi * 6000 * t) + brus(rng);
+            v = lp[1].tick(k, lp[0].tick(k, v));
+            a[i] = (float)v; b[i] = (float)lp[3].tick(k, lp[2].tick(k, 0.8 * v + 0.3 * brus(rng)));
+        }
+        Motor m; m.forbered(fs); m.sattLjud(a.data(), b.data(), (long long)N);
+        int ordn[7] = {kTon, kBand, kTryck, kVarme, kBredd, kKlipp, kTak};
+        for (int i = 0; i < 7; ++i) m.sattPlugg(i, ordn[i]);
+        m.sattParam(1, 2, -30); m.sattParam(3, 0, 9); m.sattParam(5, 0, 6); m.sattParam(5, 1, -1); m.sattParam(6, 0, 6);
+        const int lat = m.latens();
+        std::vector<float> rl(N + 4096), rr(N + 4096);
+        m.spela(true);
+        for (size_t p = 0; p < rl.size();) { const int n = (int)std::min<size_t>(333, rl.size() - p); m.process(rl.data() + p, rr.data() + p, n); p += (size_t)n; }
+        Offline o; o.m.forbered(fs); o.m.kopieraInstallningar(m);
+        std::vector<float> ol(N), orr(N);
+        o.start(a.data(), b.data(), (long long)N, ol.data(), orr.data()); while (!o.klar()) o.steg(4096);
+        double d = 0; for (size_t i = 0; i < N; ++i) d = std::max(d, (double)std::abs(rl[i + (size_t)lat] - ol[i]) + std::abs(rr[i + (size_t)lat] - orr[i]));
+        const double tp = std::max(sannTopp(ol), sannTopp(orr)), egen = lin2db(o.m.mat.tpMax);
+        krav(d < 1e-6 && lat == 2 * Form4::kK + 240 + Overs::kFordrojning, "alla sju pluggar i rad: exporten är samma ljud som uppspelningen (%.1e), fördröjning %d sampel", d, lat);
+        // KLIPP och VÄRME skapar övertoner ända upp till halva samplingsfrekvensen; se README under Känt
+        krav(egen <= -1.0 && tp <= -0.5, "alla sju i rad, hårt drivet (VÄRME +9, KLIPP +6, TAK +6): sann topp %.2f dBTP på egen mätare, %.2f på den idealiska referensen (tak -1,0)", egen, tp);
+    }
+
     std::printf("\n%s (%d fel)\n", fel ? "TESTERNA GICK INTE IGENOM" : "ALLA TESTER GICK IGENOM", fel);
     return fel ? 1 : 0;
 }

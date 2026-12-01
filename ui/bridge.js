@@ -12,13 +12,16 @@ const Bridge = (() => {
   // ------------------------------------------------------------------ Mac-appen
   if (juce) {
     const be = window.__JUCE__.backend;
+    // appen skickar allt som JSON-text i ren ASCII, och hit skickas text med å, ä, ö också kodad (se ascii nedan)
+    const ascii = (t) => t.replace(/[\u0080-\uffff]/g, (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
     be.addEventListener("master", (m) => {
+      if (typeof m === "string") { try { m = JSON.parse(m); } catch (e) { return; } }
       if (!m || !m.t) return;
       if (m.t === "m") { on.m && on.m(m); return; }
       const f = on[m.t];
       if (f) f(m);
     });
-    return { mode: "juce", on, send(m) { be.emitEvent("master", m); }, start() { be.emitEvent("master", { t: "hello" }); }, addFiles() {} };
+    return { mode: "juce", on, send(m) { if (m.t === "store") m = { t: "store", json: ascii(m.json) }; be.emitEvent("master", m); }, start() { be.emitEvent("master", { t: "hello" }); }, addFiles() {} };
   }
 
   // ------------------------------------------------------------------ webben
@@ -206,7 +209,7 @@ const Bridge = (() => {
   function analysera(ms) {
     clearTimeout(analysT);
     if (!nu || !kedja || autoPagar) return;   // medan AUTO räknar väntar analysen (den körs när AUTO:s kedja kommer)
-    analysT = setTimeout(() => { if (nu && kedja) arb.postMessage({ t: "analys", id: nu.id, kedja }); }, ms == null ? 600 : ms);
+    analysT = setTimeout(() => { if (nu && kedja) arb.postMessage({ t: "analys", id: nu.id, kedja }); }, ms == null ? 300 : ms);
   }
 
   function addFiles(lista) {

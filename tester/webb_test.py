@@ -66,7 +66,7 @@ with sync_playwright() as p:
     pg.goto(URL); pg.wait_for_timeout(800)
     V = open(os.path.join(ROT, "VERSION")).read().strip()
     krav(pg.evaluate("__master.S.version") == V, f"versionen syns ({V})")
-    krav(len(pg.evaluate("__master.S.defs")) == 5, "pluggarnas rattar kommer från ljudkärnan")
+    krav(len(pg.evaluate("__master.S.defs")) == 8, "pluggarnas rattar kommer från ljudkärnan (sju pluggar)")
     pg.screenshot(path=f"{UT}/01_tom.png")
 
     with pg.expect_file_chooser() as fc: pg.click("#add")
@@ -97,6 +97,8 @@ with sync_playwright() as p:
     pg.wait_for_function("__master.S.full && __master.S.full.state === 'done' && Math.abs(__master.S.full.lufs + 14) < 0.2", timeout=20000)
     f = pg.evaluate("__master.S.full")
     krav(abs(f["lufs"] + 14.0) < 0.1 and abs(f["tp"] + 14.0) < 0.1, f"TAK +6 dB: hela mastern {f['lufs']:.2f} LUFS, {f['tp']:.2f} dBTP")
+    pk = pg.evaluate("({m: Math.max(...__master.S.full.peaks), o: Math.max(...__master.S.cur.peaks)})")
+    krav(abs(pk["o"] - 0.1) < 0.002 and abs(pk["m"] - 0.2) < 0.004, f"vågformen visar mastern bredvid originalet: topp {pk['o']:.3f} blir {pk['m']:.3f} med +6 dB")
     pg.wait_for_timeout(3600)
     m = pg.evaluate("Array.from(__master.S.m.v)")
     krav(abs(m[3] + 14) < 0.3 and abs(m[11] + 6) < 0.3, f"LEVEL MATCH: mätaren visar {m[3]:.2f} LUFS, lyssningen sänks {m[11]:.2f} dB")
@@ -184,6 +186,21 @@ with sync_playwright() as p:
     f = pg.evaluate("__master.S.full")
     krav(abs(f["lufs"] + 14) < 0.2 and f["tp"] <= -0.98, f"AUTO mot -14 LUFS: hela mastern {f['lufs']:.2f} LUFS, {f['tp']:.2f} dBTP")
     pg.wait_for_timeout(400); pg.screenshot(path=f"{UT}/10_auto_klar.png")
+    # 0.3: KLIPP, BAND och V\u00c4RME läggs till via menyn och syns i mastern
+    pg.click("#angra"); pg.wait_for_timeout(300)
+    for namn, typ in (("V\u00c4RME", 7), ("BAND", 6), ("KLIPP", 5)):
+        pg.click("#kedja .pl8.ny"); pg.click(f"#meny button:has-text('{namn}')"); pg.wait_for_timeout(200)
+    krav(pg.evaluate("__master.S.cur.mods.map(m => m.typ).join()") == "1,4,7,6,5", "V\u00c4RME, BAND och KLIPP läggs till i kedjan")
+    pg.evaluate("(() => { const t = __master.S.cur; const k = t.mods[4]; k.p[0] = 9; k.p[1] = -6; Bridge.send({t:'p', s:k.plats, i:0, v:9}); Bridge.send({t:'p', s:k.plats, i:1, v:-6}); })()")
+    pg.wait_for_function("__master.S.full && __master.S.full.state === 'done' && Math.max(...__master.S.full.peaks) < 0.62", timeout=30000)
+    pk = pg.evaluate("({m: Math.max(...__master.S.full.peaks), o: Math.max(...__master.S.cur.peaks)})")
+    krav(pk["m"] < 0.62 and pk["m"] > 0.4, f"KLIPP med taket -6 dB syns i vågformen: mastern når {pk['m']:.2f} (originalet {pk['o']:.2f})")
+    pg.wait_for_timeout(500); pg.screenshot(path=f"{UT}/13_klipp.png")
+    pg.click("#kedja .pl8:nth-child(4)"); pg.evaluate("(() => { const b = __master.S.cur.mods[3]; b.p[2] = -24; Bridge.send({t:'p', s:b.plats, i:2, v:-24}); })()"); pg.click("#kedja .pl8:nth-child(4)")
+    pg.click("#play"); pg.wait_for_timeout(1500); pg.screenshot(path=f"{UT}/14_band.png"); pg.click("#play")
+    pg.click("#angra") if not pg.evaluate("document.querySelector('#angra').hidden") else None
+    pg.evaluate("(() => { const t = __master.S.cur; t.mods = t.mods.slice(0, 2); })()"); pg.click("#kedja .pl8:nth-child(1)"); pg.evaluate("Bridge.send({t:'reset'})")
+    pg.evaluate("(() => { const t = __master.S.cur; const slots = []; for (let i = 0; i < 8; i++) slots.push({typ:0,on:true,p:[]}); t.mods.forEach(m => slots[m.plats] = {typ:m.typ,on:m.on,p:m.p.slice()}); const order = t.mods.map(m => m.plats); for (let i = 0; i < 8; i++) if (!order.includes(i)) order.push(i); Bridge.send({t:'chain', slots, order}); })()")
     # batch: AUTO mot -11 på båda låtarna -> en zip med två WAV och en rapport
     import zipfile, io
     pg.click("#batch"); pg.wait_for_timeout(200); pg.screenshot(path=f"{UT}/11_batchmeny.png")

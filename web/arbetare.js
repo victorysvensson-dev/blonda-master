@@ -127,6 +127,7 @@ function sattKedja(k) {
 async function kor(kedja, ul, ur, min, framsteg) {
   sattKedja(kedja);
   e.mm_off_start(pl, pr, N, ul, ur);
+  const tp = e.mm_off_toppar();
   const tot = e.mm_off_totalt(), bit = Math.max(4096, Math.round(fs / 2));
   let klart = 0, senast = 0;
   while (klart < tot) {
@@ -135,18 +136,7 @@ async function kor(kedja, ul, ur, min, framsteg) {
     if (nu - senast > 40) { senast = nu; framsteg(klart / tot); await vila(); if (min !== omgang) return null; }
   }
   const r = new Float64Array(e.memory.buffer, e.mm_off_resultat(), 4);
-  return { lufs: r[0], tp: r[1], lra: r[2], klipp: r[3] };
-}
-
-function toppar(W) {   // vågformens översikt: min och max per kolumn (mono)
-  const l = f32(pl, N), r = f32(pr, N), ut = new Float32Array(2 * W);
-  for (let x = 0; x < W; x++) {
-    const a = Math.floor((x * N) / W), b = Math.max(a + 1, Math.floor(((x + 1) * N) / W));
-    let mn = 1, mx = -1;
-    for (let i = a; i < b; i++) { const v = 0.5 * (l[i] + r[i]); if (v < mn) mn = v; if (v > mx) mx = v; }
-    ut[2 * x] = mn; ut[2 * x + 1] = mx;
-  }
-  return ut;
+  return { lufs: r[0], tp: r[1], lra: r[2], klipp: r[3], peaks: new Float32Array(e.memory.buffer, tp, 3200).slice() };
 }
 
 function fria() { if (pl) e.mm_free(pl); if (pr) e.mm_free(pr); pl = pr = 0; N = 0; }
@@ -208,7 +198,7 @@ onmessage = async (ev) => {
       laddaLjud(ljud);
       const orig = await kor(null, 0, 0, min, () => {});
       if (!orig) return;
-      postMessage({ t: "inlast", id: m.id, fs, n: N, bits: ljud.bits, flyt: !!ljud.flyt, ch: ljud.ch, orig, peaks: toppar(1600), l: ljud.l, r: ljud.r }, [ljud.l.buffer, ljud.r.buffer]);
+      postMessage({ t: "inlast", id: m.id, fs, n: N, bits: ljud.bits, flyt: !!ljud.flyt, ch: ljud.ch, orig: { lufs: orig.lufs, tp: orig.tp, lra: orig.lra }, peaks: orig.peaks, l: ljud.l, r: ljud.r }, [ljud.l.buffer, ljud.r.buffer]);
       return;
     }
     if (m.t === "analys") {
@@ -222,7 +212,7 @@ onmessage = async (ev) => {
       if (!N) return;
       const min = ++omgang;
       const ut = await exportera(m.kedja, m.bits, min, (p) => postMessage({ t: "exp", id: m.id, state: "run", p }));
-      if (ut) postMessage({ t: "exp", id: m.id, state: "done", p: 1, wav: ut.wav, bits: m.bits === 16 ? 16 : 24, fs, ...ut.res }, [ut.wav]);
+      if (ut) postMessage({ t: "exp", id: m.id, state: "done", p: 1, wav: ut.wav, bits: m.bits === 16 ? 16 : 24, fs, lufs: ut.res.lufs, tp: ut.res.tp, lra: ut.res.lra }, [ut.wav]);
       return;
     }
     if (m.t === "auto") {
@@ -251,7 +241,7 @@ onmessage = async (ev) => {
         lufsIn = o.lufs;
       }
       const ut = await exportera(modsTillKedja(mods), m.bits, min, steg(m.auto ? 0.75 : 0.3, 1));
-      if (ut) postMessage({ t: "batch1", id: m.id, state: "done", p: 1, wav: ut.wav, bits: m.bits === 16 ? 16 : 24, fs, lufsIn, mods, auto: !!m.auto, ...ut.res }, [ut.wav]);
+      if (ut) postMessage({ t: "batch1", id: m.id, state: "done", p: 1, wav: ut.wav, bits: m.bits === 16 ? 16 : 24, fs, lufsIn, mods, auto: !!m.auto, lufs: ut.res.lufs, tp: ut.res.tp, lra: ut.res.lra }, [ut.wav]);
       fria();
       return;
     }

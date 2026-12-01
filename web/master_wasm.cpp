@@ -71,6 +71,8 @@ EXPORT(mm_off_start) void mm_off_start(const float* l, const float* r, double n,
     off->m.kopieraInstallningar(*motor);
     off->start(l, r, (long long)n, ul, ur);
 }
+// vågformens översikt av mastern: 1600 kolumner med min och max, fylls medan mm_off_steg går
+EXPORT(mm_off_toppar) float* mm_off_toppar() { static float t[2 * 1600]; off->sattToppar(t, 1600); return t; }
 EXPORT(mm_off_steg) double mm_off_steg(double max) { return (double)off->steg((long long)max); }
 EXPORT(mm_off_totalt) double mm_off_totalt() { return (double)off->totalt(); }
 // resultat: integrerad LUFS, sann topp dBTP, LRA, antal sampel på eller över full nivå

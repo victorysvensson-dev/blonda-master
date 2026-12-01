@@ -171,7 +171,20 @@ private:
     }
 
     // ---------------------------------------------------------------- till gränssnittet
-    void skicka(const juce::var& m) { web.emitEventIfBrowserIsVisible("master", m); }
+    // Allt som skickas till gränssnittet går som JSON-text i ren ASCII (andra tecken som \\uXXXX). Tecken som å, ä, ö
+    // i t.ex. filnamn kom annars inte fram: hela meddelandet försvann på vägen till webbvyn.
+    void skicka(const juce::var& m) {
+        const auto json = juce::JSON::toString(m, true);
+        juce::String ascii;
+        ascii.preallocateBytes((size_t)json.getNumBytesAsUTF8() + 64);
+        for (auto t = json.getCharPointer(); !t.isEmpty();) {
+            const auto c = (juce::uint32)t.getAndAdvance();
+            if (c < 128) ascii << (char)c;
+            else if (c < 0x10000) ascii << "\\u" << juce::String::toHexString((int)c).paddedLeft('0', 4);
+            else { const auto v = c - 0x10000; ascii << "\\u" << juce::String::toHexString((int)(0xd800 + (v >> 10))) << "\\u" << juce::String::toHexString((int)(0xdc00 + (v & 0x3ff))); }
+        }
+        web.emitEventIfBrowserIsVisible("master", juce::var(ascii));
+    }
     static juce::DynamicObject::Ptr medd(const char* t) { juce::DynamicObject::Ptr o = new juce::DynamicObject(); o->setProperty("t", t); return o; }
     void fel(const juce::String& text) { auto o = medd("fel"); o->setProperty("fel", text); skicka(o.get()); }
 
@@ -225,7 +238,7 @@ private:
             redo = true;
             auto o = medd("init");
             o->setProperty("version", MASTER_VERSION);
-            o->setProperty("defs", juce::JSON::parse(juce::String(bm::defsJson())));
+            o->setProperty("defs", juce::JSON::parse(juce::String::fromUTF8(bm::defsJson().c_str())));
             o->setProperty("web", false);
             const auto f = sparfil();
             o->setProperty("store", f.existsAsFile() ? juce::var(f.loadFileAsString()) : juce::var());
@@ -252,9 +265,9 @@ private:
             }
             int o[8]; for (int i = 0; i < 8; ++i) o[i] = (int)order->getReference(i);
             motor.sattOrdning(o);
-            analysOm = 18;
-        } else if (t == "p") { motor.sattParam((int)m["s"], (int)m["i"], (double)m["v"]); analysOm = 18; }
-        else if (t == "on") { motor.sattPa((int)m["s"], (bool)m["on"]); analysOm = 18; }
+            analysOm = 9;
+        } else if (t == "p") { motor.sattParam((int)m["s"], (int)m["i"], (double)m["v"]); analysOm = 9; }
+        else if (t == "on") { motor.sattPa((int)m["s"], (bool)m["on"]); analysOm = 9; }
         else if (t == "play") motor.spela((bool)m["on"]);
         else if (t == "seek") motor.sok((long long)(double)m["pos"]);
         else if (t == "loop") motor.sattSlinga((long long)(double)m["a"], (long long)(double)m["b"]);
@@ -329,16 +342,11 @@ private:
                 auto off = std::make_unique<bm::Offline>();
                 off->m.forbered(ny->fs);
                 off->start(ny->buf.getReadPointer(0), ny->buf.getReadPointer(1), n, nullptr, nullptr);
+                std::vector<float> pk(2 * (size_t)kToppar);
+                off->sattToppar(pk.data(), kToppar);   // vågformens översikt: min och max per kolumn
                 while (!off->klar()) { off->steg(65536); if (min != omgang.load()) return; }
                 ny->oLufs = off->m.mat.ls.integrerad(); ny->oTp = bm::lin2db(off->m.mat.tpMax); ny->oLra = off->m.mat.ls.lra();
-                // vågformens översikt: min och max per kolumn (mono)
-                const int W = 1600; const float* l = ny->buf.getReadPointer(0); const float* r = ny->buf.getReadPointer(1);
-                for (int x = 0; x < W; ++x) {
-                    const int a = (int)((long long)x * n / W), b = juce::jmax(a + 1, (int)((long long)(x + 1) * n / W));
-                    float mn = 1, mx = -1;
-                    for (int i = a; i < juce::jmin(b, n); ++i) { const float v = 0.5f * (l[i] + r[i]); mn = juce::jmin(mn, v); mx = juce::jmax(mx, v); }
-                    toppar.add((double)mn); toppar.add((double)mx);
-                }
+                for (float v : pk) toppar.add((double)v);
             }
             juce::MessageManager::callAsync([jag, ny, felText, toppar, min, id] {
                 if (jag == nullptr || min != jag->omgang.load()) return;
@@ -358,9 +366,10 @@ private:
     }
 
     // kör hela låten genom kedjan i bakgrunden. ut == nullptr: bara mätning. Ger false om jobbet avbröts.
-    bool korAllt(bm::Offline& off, const Lat& l, juce::AudioBuffer<float>* ut, int min, const char* typ) {
+    bool korAllt(bm::Offline& off, const Lat& l, juce::AudioBuffer<float>* ut, int min, const char* typ, float* toppar = nullptr) {
         const int n = l.buf.getNumSamples();
         off.start(l.buf.getReadPointer(0), l.buf.getReadPointer(1), n, ut ? ut->getWritePointer(0) : nullptr, ut ? ut->getWritePointer(1) : nullptr);
+        if (toppar) off.sattToppar(toppar, kToppar);
         juce::Component::SafePointer<Huvud> jag(this);
         const auto id = l.id;
         double senast = 0;
@@ -387,13 +396,16 @@ private:
         off->m.forbered(l->fs); off->m.kopieraInstallningar(motor);
         juce::Component::SafePointer<Huvud> jag(this);
         pool.addJob([this, jag, l, off, min] {
-            if (!korAllt(*off, *l, nullptr, min, "full")) return;
+            auto toppar = std::make_shared<std::vector<float>>(2 * (size_t)kToppar);
+            if (!korAllt(*off, *l, nullptr, min, "full", toppar->data())) return;
             const double lufs = off->m.mat.ls.integrerad(), tp = bm::lin2db(off->m.mat.tpMax), lra = off->m.mat.ls.lra();
-            juce::MessageManager::callAsync([jag, l, lufs, tp, lra, min] {
+            juce::MessageManager::callAsync([jag, l, lufs, tp, lra, min, toppar] {
                 if (jag == nullptr || min != jag->omgang.load()) return;
                 jag->motor.sattMatchSkillnad(lufs > -70 && l->oLufs > -70 ? lufs - l->oLufs : std::numeric_limits<double>::quiet_NaN());
                 auto o = medd("full"); o->setProperty("id", l->id); o->setProperty("state", "done"); o->setProperty("p", 1.0);
                 o->setProperty("lufs", tal(lufs)); o->setProperty("tp", tal(tp)); o->setProperty("lra", tal(lra));
+                juce::Array<juce::var> pk; for (float v : *toppar) pk.add((double)v);
+                o->setProperty("peaks", pk);   // mastern som vågform, bredvid originalets
                 jag->skicka(o.get());
             });
         });
@@ -582,7 +594,7 @@ private:
         });
     }
 
-    static constexpr int kUt = 4096, kIn = 4 * kUt + 64;
+    static constexpr int kUt = 4096, kIn = 4 * kUt + 64, kToppar = 1600;
     juce::WebBrowserComponent web;
     juce::AudioDeviceManager enheter;
     juce::AudioFormatManager format;

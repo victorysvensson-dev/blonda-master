@@ -7,6 +7,26 @@ Steg ett (den här versionen) är fristående: man lägger in egna ljudfiler. Po
 Steg två blir synken: inskickade låtar och demos listas i programmet, och mastern sparas som en egen version
 bredvid originalet (originalet skrivs aldrig över), för admin och editors.
 
+## 0.3.0
+
+- Tre nya pluggar (nu sju):
+  - **KLIPP** – clipper: DRIVE, CEILING och SOFT (hård till mjuk). Fyra gångers översampling, så att övertonerna
+    inte viks ner som falska toner. Under taket är ljudet exakt orört. Tänkt före TAK, för att raka topparna.
+  - **BAND** – flerbandskompressor: tre band (delning med 24 dB/oktav som summerar till rak frekvensgång), egen
+    tröskel och nivå per band, gemensam ratio, attack och release (basen går långsammare, diskanten snabbare).
+    Alla trösklar står på 0 från början, alltså av.
+  - **VÄRME** – mättnad: rörlik kurva med jämna och udda övertoner, fyra gångers översampling. Svaga ljud går
+    igenom med oförändrad nivå; DRIVE på noll ändrar ingenting.
+- **Vågformen visar både originalet och mastern.** Mastern räknas om i bakgrunden efter varje ändring (hela låten),
+  så man ser direkt vad gain, limiter, clipper m.m. gör. Den man lyssnar på ritas i svart/grått, den andra i gult.
+- Två nya presets: WARM (VÄRME in i limitern) och PUNCH (mjuk clipper före limitern).
+- KLIPP och BAND har egna bilder (kurvan in mot ut, respektive banden över låtens spektrum) och visar sin sänkning.
+- Analysen av hela låten startar snabbare efter en ändring (0,3 s i stället för 0,6 s).
+- Rättat (appen): filnamn med å, ä, ö och andra tecken utanför ASCII kom inte fram till gränssnittet, så låten
+  lästes aldrig in. Allt mellan appen och gränssnittet går nu som ren ASCII-kodad JSON. (Hittat i Linux-bygget;
+  om felet också fanns på Mac är inte prövat.)
+- Fel i gränssnittet visas nu i klartext längst ner i stället för att försvinna tyst.
+
 ## 0.2.0
 
 - **PRESET**: hela kedjan som preset. Fem från BLONDA (CLEAN, GLUE, LOUD, CLUB, SLEEP) och egna: skriv ett namn under
@@ -55,6 +75,13 @@ bredvid originalet (originalet skrivs aldrig över), för admin och editors.
 | TON:s klockor mot analogt filter, 20 Hz–20 kHz | högst 0,54 dB ifrån (vanligt digitalt filter: 5,46 dB) |
 | TAK med musiklik signal, +12 dB in | sann topp ut ligger på taket, mätt med en oberoende referensmätning |
 | Export mot uppspelning | samma ljud, sampel för sampel |
+| KLIPP, hårt klipp av 5 kHz | falsk ton vid 13 kHz 54 dB under grundtonen (utan översampling: 17 dB) |
+| BAND i vila, 30 Hz–18 kHz | rak inom 0,02 dB |
+| Alla sju pluggar i rad, hårt drivet | sann topp ut på taket (-1,0 dBTP), export = uppspelning |
+| AUTO mot -14, -9 och -18 LUFS | träffar inom 0,2 LU och håller taket |
+
+Känt: KLIPP:s tak gäller vågens toppar före bandbegränsningen; efteråt kan toppen ligga upp till ungefär 1 dB
+över (lägg TAK efter, det är den som håller den sanna toppen).
 
 Känt: TAK mäter som mätaren, och den är noggrann upp till ungefär 20 kHz vid 48 kHz. Signaler med mycket energi
 allra närmast halva samplingsfrekvensen (20–24 kHz, t.ex. rent brus) kan på en idealisk mätare ligga upp till
@@ -63,10 +90,11 @@ allra närmast halva samplingsfrekvensen (20–24 kHz, t.ex. rent brus) kan på 
 ## Ännu inte
 
 - Synken mot portalen (steg två).
-- Fler pluggar (mättnad/band, flerbandskompressor, de-esser), referenslåt, leveransmål, albumläge.
+- De-esser, dynamisk EQ, mitt/sida i TON, referenslåt, leveransmål, albumläge.
+- BAND visar en gemensam sänkning, inte en per band.
 - AUTO väljer nivå och försiktig klang; den lyssnar inte efter genre och ersätter inte öron.
 - Omsampling vid export (t.ex. 48 → 44,1 kHz).
-- Pluggarnas klang är en första version: mätarna följer standarder och är rätt, men hur TRYCK och TAK *låter*
+- Pluggarnas klang är en första version: mätarna följer standarder och är rätt, men hur pluggarna *låter*
   ska stämmas av mot öronen.
 
 ## Så hänger det ihop

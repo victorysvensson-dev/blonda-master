@@ -3,7 +3,7 @@
 // (web/arbetare.js: analys och export utanför realtid). Byggs med wasi-sdk av web/bygg.sh.
 #include <cstdlib>
 #include <new>
-#include "master_core.h"
+#include "auto.h"
 
 using namespace blonda::master;
 
@@ -12,6 +12,7 @@ using namespace blonda::master;
 namespace {
 Motor* motor = nullptr;
 Offline* off = nullptr;
+Auto* au = nullptr;
 constexpr int kBuf = 4096;
 float bufL[kBuf], bufR[kBuf];
 double mv[Motor::mAntal];
@@ -79,3 +80,19 @@ EXPORT(mm_off_resultat) double* mm_off_resultat() {
     return r;
 }
 EXPORT(mm_ditra16) void mm_ditra16(float* x, double n) { ditra16(x, (long long)n, ditter); }
+
+// ------------------------------------------------------------------ AUTO: automatisk mastring mot ett mål (arbetaren)
+EXPORT(mm_auto_start) void mm_auto_start(const float* l, const float* r, double n, double lufs, double tak) {
+    if (!au) au = new Auto();
+    au->start(l, r, (long long)n, motor->samplingsfrekvens(), lufs, tak);
+}
+EXPORT(mm_auto_steg) double mm_auto_steg(double max) { return au->steg((long long)max); }
+EXPORT(mm_auto_klar) int mm_auto_klar() { return au->klar() ? 1 : 0; }
+// resultat: lufs in, topp in, lufs ut, topp ut, LRA ut, flagga, och sedan per plats (4 st): typ + 16 rattvärden
+EXPORT(mm_auto_res) double* mm_auto_res() {
+    static double r[6 + Auto::kPlatser * (1 + kMaxParam)];
+    const auto& a = au->res;
+    r[0] = a.lufsIn; r[1] = a.tpIn; r[2] = a.lufsUt; r[3] = a.tpUt; r[4] = a.lraUt; r[5] = a.flagga;
+    for (int s = 0; s < Auto::kPlatser; ++s) { double* q = r + 6 + s * (1 + kMaxParam); q[0] = a.typ[s]; for (int i = 0; i < kMaxParam; ++i) q[1 + i] = a.p[s][i]; }
+    return r;
+}

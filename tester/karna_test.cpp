@@ -5,7 +5,7 @@
 #include <tuple>
 #include <random>
 #include <vector>
-#include "master_core.h"
+#include "auto.h"
 
 using namespace blonda::master;
 
@@ -289,6 +289,45 @@ int main() {
         int bast = 0; for (int b = 1; b < Matare::kBand; ++b) if (m.band[b] > m.band[bast]) bast = b;
         const double f = 20.0 * std::pow(1000.0, (bast + 0.5) / Matare::kBand);
         krav(f > 900 && f < 1100 && nara(m.band[bast], -12.0, 1.0) && nara(m.korrelation(), 1.0, 0.01), "spektrum: 1 kHz på -12 dBFS syns vid %.0f Hz som %.1f dB; korrelation %.2f för mono", f, m.band[bast], m.korrelation());
+    }
+
+    // ------------------------------------------------------------ 8. AUTO: automatisk mastring mot ett mål
+    {
+        const double fs = 48000; const size_t N = (size_t)(fs * 20);
+        std::vector<float> a(N), b(N);
+        Biquad lp[2]; const Koeff k = lagpass(fs, 2500, 0.7071);
+        for (size_t i = 0; i < N; ++i) {
+            const double t = (double)i / fs;
+            // musiklik: bas med puls, ackord, dämpat brus; dynamisk (tystare mittparti)
+            const double slag = std::exp(-8.0 * std::fmod(t, 0.5));
+            double v = 0.30 * slag * std::sin(2 * kPi * 55 * t) + 0.08 * std::sin(2 * kPi * 220 * t) + 0.06 * std::sin(2 * kPi * 330 * t) + 0.05 * std::sin(2 * kPi * 1320 * t)
+                     + 0.6 * lp[0].tick(k, brus(rng));
+            if (t > 8 && t < 12) v *= 0.5;
+            a[i] = (float)(0.5 * v); b[i] = (float)(0.5 * (v * 0.9 + 0.3 * lp[1].tick(k, brus(rng))));
+        }
+        for (auto [malet, taket] : {std::pair<double, double>{-14.0, -1.0}, {-9.0, -1.0}, {-18.0, -1.0}}) {
+            Auto au; au.start(a.data(), b.data(), (long long)N, fs, malet, taket);
+            double p = 0, forr = 0; bool bakat = false;
+            while (!au.klar()) { p = au.steg(48000); if (p < forr - 1e-9) bakat = true; forr = p; }
+            const auto& r = au.res;
+            // kontroll: samma kedja genom den vanliga exportvägen ger samma siffror
+            Offline o; o.m.forbered(fs);
+            for (int s = 0; s < Auto::kPlatser; ++s) { o.m.sattPlugg(s, r.typ[s]); if (r.typ[s]) for (int q = 0; q < kMaxParam; ++q) o.m.sattParam(s, q, r.p[s][q]); }
+            std::vector<float> ul(N), ur(N);
+            o.start(a.data(), b.data(), (long long)N, ul.data(), ur.data()); while (!o.klar()) o.steg(65536);
+            const double lufs = o.m.mat.ls.integrerad(), tp = std::max(sannTopp(ul), sannTopp(ur));
+            krav(r.flagga == 0 && nara(lufs, malet, 0.2) && nara(lufs, r.lufsUt, 0.01) && tp <= taket + 0.02 && !bakat && r.typ[0] == kTon && r.typ[3] == kTak,
+                 "AUTO mot %.0f LUFS: från %.1f till %.2f LUFS, sann topp %.2f dBTP (tak %.1f), TAK +%.1f dB, TON ut %.1f dB, TRYCK %s",
+                 malet, r.lufsIn, lufs, tp, taket, r.p[3][0], r.p[0][14], r.typ[1] ? "med" : "utan");
+            krav(std::abs(r.p[0][2]) <= 2.5 && std::abs(r.p[0][4]) <= 2.5 && std::abs(r.p[0][10]) <= 2.5 && std::abs(r.p[0][13]) <= 2.5 && (malet > -16 || (r.p[0][10] <= 0 && r.p[0][13] <= 0)),
+                 "AUTO: klangen rättas försiktigt (låg %.1f, 300 Hz %.1f, 3,5 kHz %.1f, hög %.1f dB)", r.p[0][2], r.p[0][4], r.p[0][10], r.p[0][13]);
+        }
+        {   // tyst fil: inget att göra, ingen krasch
+            std::vector<float> z(48000, 0.0f);
+            Auto au; au.start(z.data(), z.data(), 48000, fs, -14, -1);
+            int n = 0; while (!au.klar() && n++ < 1000) au.steg(48000);
+            krav(au.klar() && au.res.flagga == 2, "AUTO på en tyst fil avslutar utan att göra något");
+        }
     }
 
     std::printf("\n%s (%d fel)\n", fel ? "TESTERNA GICK INTE IGENOM" : "ALLA TESTER GICK IGENOM", fel);

@@ -17,7 +17,7 @@
     m: null,                          // senaste mätvärdena
     full: null,                       // analys av hela mastern
     loop: null,
-    spar: { tema: null, match: true, bits: 24, kedjor: {} },
+    spar: { tema: null, match: true, bits: 24, kedjor: {}, presets: {} },
   };
 
   // ---------------------------------------------------------------------------------------- punktmatris (BLONDA-stil)
@@ -107,16 +107,7 @@
       Bridge.send({ t: "store", json: JSON.stringify(S.spar) });
     }, 500);
   }
-  function sparadKedja(nyckel) {
-    const k = S.spar.kedjor[nyckel];
-    if (!Array.isArray(k)) return null;
-    const mods = [];
-    k.slice(0, 8).forEach((m, i) => {
-      const d = def(m.typ); if (!d || !m.typ) return;
-      mods.push({ typ: m.typ, on: m.on !== false, plats: i, p: d.p.map((q, j) => (typeof m.p[j] === "number" && isFinite(m.p[j]) ? klamp(m.p[j], q.min, q.max) : q.std)) });
-    });
-    return mods;
-  }
+  function sparadKedja(nyckel) { const k = S.spar.kedjor[nyckel]; return Array.isArray(k) ? modsFran(k) : null; }
 
   // ---------------------------------------------------------------------------------------- låtlistan
   function ritaLista() {
@@ -125,7 +116,12 @@
       const b = el("button", "lat" + (t === S.cur ? " on" : "") + (t.err ? " fel" : ""));
       b.appendChild(el("div", "n", t.name));
       let info = "NOT LOADED";
-      if (t.err) info = t.err.toUpperCase();
+      const bt = t.batch;
+      if (bt && bt.state === "run") info = "MASTERING " + Math.round(bt.p * 100) + " %";
+      else if (bt && bt.state === "vantar") info = "WAITING";
+      else if (bt && bt.state === "done") info = "DONE  \u00b7  " + lu(bt.lufsIn) + " \u2192 " + lu(bt.lufs, "LUFS") + "  \u00b7  " + lu(bt.tp, "dBTP");
+      else if (bt && bt.state === "fel") info = "FAILED: " + String(bt.fel || "").toUpperCase();
+      else if (t.err) info = t.err.toUpperCase();
       else if (t.laddar) info = "READING \u2026";
       else if (t.fs) info = tidTxt(t.n / t.fs) + " \u00b7 " + (t.fs / 1000).toFixed(t.fs % 1000 ? 1 : 0) + " KHZ" + (t.bits ? " \u00b7 " + t.bits + (t.flyt ? " FLOAT" : " BIT") : "") + (t.orig ? " \u00b7 " + lu(t.orig.lufs) + " LUFS" : "");
       b.appendChild(el("div", "i", info));
@@ -139,7 +135,7 @@
   function valj(t) {
     if (t === S.cur && (t.ok || t.laddar)) return;
     if (S.cur) S.cur.ok = false;
-    S.cur = t; S.full = null; S.loop = null; S.m = null; S.vald = 0;
+    S.cur = t; S.full = null; S.loop = null; S.m = null; S.vald = 0; S.autoPagar = false; S.angra = null;
     t.laddar = true; t.err = null; t.ok = false;
     Bridge.send({ t: "load", id: t.id });
     ritaAllt();
@@ -186,6 +182,7 @@
   function ritaKedja() {
     const k = $("#kedja"); k.textContent = "";
     const t = S.cur, mods = t && t.ok ? t.mods : [];
+    $("#kinfo").textContent = t && t.ok ? mods.length + " OF 8 MODULES" : "";
     for (let i = 0; i < 8; i++) {
       const m = mods[i];
       if (m) {
@@ -207,16 +204,113 @@
       } else k.appendChild(el("div", "pl8 fri"));
     }
   }
-  function meny(vid) {
+  // meny vid en knapp. rader: { rubrik } | { t, s, f, bort } | { inmatning, knapp, f(text) }
+  function oppnaMeny(vid, rader) {
     const m = $("#meny"); m.textContent = "";
-    for (let typ = 1; typ < S.defs.length; typ++) {
-      const d = def(typ), b = el("button", "", d.namn); b.appendChild(el("span", "", d.vad));
-      b.onclick = () => { const t = S.cur, pl = friPlats(t.mods); if (pl < 0) return; t.mods.push(nyPlugg(typ, pl)); S.vald = t.mods.length - 1; m.classList.remove("on"); kedjaTillMotor(); spara(); ritaKedja(); ritaPanel(); };
-      m.appendChild(b);
-    }
+    const stang = () => m.classList.remove("on");
+    rader.forEach((r) => {
+      if (r.rubrik) { m.appendChild(el("div", "mr", r.rubrik)); return; }
+      if (r.inmatning) {
+        const d = el("div", "inm"), inp = el("input"), b = el("button", "", r.knapp);
+        inp.placeholder = r.inmatning; inp.maxLength = 28; inp.spellcheck = false;
+        const kor = () => { const v = inp.value.trim().toUpperCase(); if (!v) { inp.focus(); return; } stang(); r.f(v); };
+        b.onclick = kor; inp.onkeydown = (e) => { e.stopPropagation(); if (e.key === "Enter") kor(); if (e.key === "Escape") stang(); };
+        d.appendChild(inp); d.appendChild(b); m.appendChild(d); return;
+      }
+      const b = el("button", "", r.t); if (r.s) b.appendChild(el("span", "", r.s));
+      b.onclick = () => { stang(); r.f(); };
+      if (r.bort) {
+        const d = el("div", "rad2"), x = el("button", "bort"); x.innerHTML = '<svg class="ic s" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>'; x.title = "Delete this preset";
+        x.onclick = () => { stang(); r.bort(); };
+        d.appendChild(b); d.appendChild(x); m.appendChild(d);
+      } else m.appendChild(b);
+    });
     const r = vid.getBoundingClientRect();
     m.classList.add("on");
-    m.style.left = Math.min(r.left, window.innerWidth - m.offsetWidth - 8) + "px"; m.style.top = Math.min(r.bottom, window.innerHeight - m.offsetHeight - 8) + "px";
+    m.style.left = Math.max(8, Math.min(r.left, window.innerWidth - m.offsetWidth - 8)) + "px"; m.style.top = Math.max(8, Math.min(r.bottom + 4, window.innerHeight - m.offsetHeight - 8)) + "px";
+  }
+  function meny(vid) {   // lägg till en plugg i kedjan
+    const rader = [];
+    for (let typ = 1; typ < S.defs.length; typ++) {
+      const d = def(typ);
+      rader.push({ t: d.namn, s: d.vad, f: () => { const t = S.cur, pl = friPlats(t.mods); if (pl < 0) return; t.mods.push(nyPlugg(typ, pl)); S.vald = t.mods.length - 1; kedjaTillMotor(); spara(); ritaKedja(); ritaPanel(); } });
+    }
+    oppnaMeny(vid, rader);
+  }
+
+  // ---------------------------------------------------------------------------------------- presets, AUTO, batch
+  // Fabrikens presets: rattvärden per plugg, i pluggens egen ordning (se core/pluggar.h). Utgångspunkter, inte facit.
+  const FABRIK = [
+    { namn: "CLEAN", vad: "FLAT EQ + LIMITER AT -1 dBTP", mods: [[1, {}], [4, {}]] },
+    { namn: "GLUE", vad: "GENTLE COMPRESSION, +2 dB", mods: [[1, { 0: 25 }], [2, { 0: -18, 1: 1.6, 2: 30, 3: 200, 4: 8, 5: 1, 7: 80 }], [4, { 0: 2 }]] },
+    { namn: "LOUD", vad: "TIGHTER, +5 dB INTO THE LIMITER", mods: [[1, { 0: 30 }], [2, { 0: -20, 1: 2.5, 2: 15, 3: 150, 5: 2, 7: 80 }], [4, { 0: 5, 2: 80 }]] },
+    { namn: "CLUB", vad: "LOW AND AIR LIFT, MONO BASS", mods: [[1, { 0: 28, 1: 80, 2: 1, 12: 10000, 13: 1 }], [2, { 0: -16, 1: 2, 2: 20, 3: 120, 5: 1.5, 7: 100 }], [3, { 0: 105, 1: 120 }], [4, { 0: 4, 1: -0.5, 2: 60 }]] },
+    { namn: "SLEEP", vad: "SOFT TOP, SLOW LIMITER, NO PUSH", mods: [[1, { 0: 30, 12: 8000, 13: -1.5 }], [4, { 0: 0, 2: 300 }]] },
+  ];
+  const MAL = [   // AUTO:s mål; taket är -1 dBTP för alla
+    { namn: "STREAMING", lufs: -14 }, { namn: "LOUD", lufs: -11 }, { namn: "CLUB", lufs: -9 }, { namn: "SLEEP", lufs: -18 },
+  ];
+  const TAK_DB = -1;
+  const fabrikMods = (f) => f.mods.map(([typ, andr], i) => { const m = nyPlugg(typ, i); Object.keys(andr).forEach((k) => (m.p[Number(k)] = klamp(andr[k], def(typ).p[Number(k)].min, def(typ).p[Number(k)].max))); return m; });
+  // en sparad eller automatiskt ställd lista { typ, on, p } som kedja med platser; ogiltiga värden rättas
+  function modsFran(lista) {
+    const mods = [];
+    (lista || []).slice(0, 8).forEach((m) => {
+      const d = def(m.typ); if (!d || !m.typ) return;
+      mods.push({ typ: m.typ, on: m.on !== false, plats: mods.length, p: d.p.map((q, j) => (m.p && typeof m.p[j] === "number" && isFinite(m.p[j]) ? klamp(m.p[j], q.min, q.max) : q.std)) });
+    });
+    return mods;
+  }
+  const kopia = (mods) => mods.map((m) => ({ typ: m.typ, on: m.on, plats: m.plats, p: m.p.slice() }));
+  // byter hela kedjan på den öppna låten (preset eller AUTO); den gamla sparas så att UNDO tar tillbaka den
+  function bytKedja(mods) {
+    const t = S.cur; if (!t || !t.ok) return;
+    S.angra = { id: t.id, mods: kopia(t.mods) };
+    t.mods = mods; S.vald = Math.min(S.vald, Math.max(0, mods.length - 1));
+    kedjaTillMotor(); spara(); ritaAllt();
+  }
+  function presetMeny(vid) {
+    const egna = S.spar.presets || {};
+    const rader = [{ rubrik: "BLONDA" }];
+    FABRIK.forEach((f) => rader.push({ t: f.namn, s: f.vad, f: () => bytKedja(fabrikMods(f)) }));
+    const namn = Object.keys(egna).sort();
+    if (namn.length) rader.push({ rubrik: "YOURS" });
+    namn.forEach((n) => rader.push({ t: n, s: modsFran(egna[n]).map((m) => def(m.typ).namn).join(" \u00b7 "), f: () => bytKedja(modsFran(egna[n])), bort: () => { delete S.spar.presets[n]; spara(); toast("Preset " + n + " deleted."); } }));
+    rader.push({ rubrik: "SAVE THIS CHAIN AS" });
+    rader.push({ inmatning: "NAME", knapp: "SAVE", f: (n) => {
+      if (FABRIK.some((f) => f.namn === n)) { toast(n + " is a BLONDA preset. Pick another name."); return; }
+      if (!S.spar.presets) S.spar.presets = {};
+      const fanns = !!S.spar.presets[n];
+      S.spar.presets[n] = S.cur.mods.map((m) => ({ typ: m.typ, on: m.on, p: m.p.slice() }));
+      spara(); toast("Preset " + n + (fanns ? " replaced." : " saved."));
+    } });
+    oppnaMeny(vid, rader);
+  }
+  const flaggTxt = (f) => (f === 1 ? "  \u00b7  STOPPED BEFORE THE TARGET: GOING LOUDER WOULD CRUSH THE DYNAMICS" : f === 2 ? "  \u00b7  THE LEVEL IS AT ITS LIMIT" : "");
+  function autoMeny(vid) {
+    const rader = [{ rubrik: "AUTO MASTER TO" }];
+    MAL.forEach((m) => rader.push({ t: m.namn, s: m.lufs + " LUFS  \u00b7  " + TAK_DB + " dBTP", f: () => { if (!S.cur || !S.cur.ok || S.autoPagar) return; S.autoPagar = true; S.autoP = 0; Bridge.send({ t: "auto", lufs: m.lufs, tak: TAK_DB }); ritaAllt(); } }));
+    oppnaMeny(vid, rader);
+  }
+  function batchMeny(vid) {
+    const start = (hur) => {
+      const lista = S.tracks.filter((t) => !t.err);
+      if (!lista.length) return;
+      S.batchPagar = true;
+      lista.forEach((t) => (t.batch = { state: "vantar", p: 0 }));
+      const items = lista.map((t) => ({ id: t.id, auto: hur.auto || null, mods: hur.auto ? null : (hur.mods ? hur.mods() : t === S.cur && t.ok ? kopia(t.mods) : sparadKedja(t.nyckel) || standardKedja()).map((m) => ({ typ: m.typ, on: m.on, p: m.p.slice() })) }));
+      Bridge.send({ t: "batch", items, bits: S.bits });
+      ritaAllt();
+    };
+    const n = S.tracks.filter((t) => !t.err).length;
+    const rader = [{ rubrik: "MASTER AND EXPORT ALL " + n + " TRACKS  \u00b7  " + S.bits + " BIT" }];
+    rader.push({ t: "EACH TRACK'S OWN CHAIN", s: "AS SAVED PER TRACK", f: () => start({}) });
+    rader.push({ rubrik: "AUTO MASTER TO" });
+    MAL.forEach((m) => rader.push({ t: m.namn, s: m.lufs + " LUFS  \u00b7  " + TAK_DB + " dBTP", f: () => start({ auto: { lufs: m.lufs, tak: TAK_DB } }) }));
+    rader.push({ rubrik: "SAME PRESET ON ALL" });
+    FABRIK.forEach((f) => rader.push({ t: f.namn, s: f.vad, f: () => start({ mods: () => fabrikMods(f) }) }));
+    Object.keys(S.spar.presets || {}).sort().forEach((k) => rader.push({ t: k, s: "YOURS", f: () => start({ mods: () => modsFran(S.spar.presets[k]) }) }));
+    oppnaMeny(vid, rader);
   }
   document.addEventListener("pointerdown", (e) => { if (!e.target.closest("#meny")) $("#meny").classList.remove("on"); });
 
@@ -447,11 +541,16 @@
   function ritaAllt() {
     const t = S.cur, ok = !!(t && t.ok);
     $("#vag").classList.toggle("har", ok || !!(t && t.laddar));
-    $("#play").disabled = !ok; $("#exp").disabled = !ok || !!S.exporterar;
+    $("#play").disabled = !ok; $("#exp").disabled = !ok || !!S.exporterar || !!S.autoPagar;
     $("#fmt").textContent = ok ? (t.fs / 1000).toFixed(t.fs % 1000 ? 1 : 0) + " KHZ" + (t.bits ? " \u00b7 " + t.bits + (t.flyt ? " BIT FLOAT" : " BIT") : "") + (t.ch === 1 ? " \u00b7 MONO" : "") : "";
     document.querySelectorAll("#ab button").forEach((b) => b.classList.toggle("on", (b.dataset.v === "1") === S.orig));
-    document.querySelectorAll("#bits button").forEach((b) => b.classList.toggle("on", Number(b.dataset.v) === S.bits));
+    $("#bits").textContent = S.bits + " BIT";
     $("#match").classList.toggle("on", S.match);
+    $("#preset").disabled = !ok; $("#auto").disabled = !ok || !!S.autoPagar || !!S.exporterar;
+    $("#auto").textContent = S.autoPagar ? "AUTO " + Math.round((S.autoP || 0) * 100) + " %" : "AUTO";
+    $("#angra").hidden = !(ok && S.angra && S.angra.id === t.id);
+    $("#batch").disabled = !!S.batchPagar || !S.tracks.some((x) => !x.err);
+    $("#batch").textContent = S.batchPagar ? "BATCH \u2026" : "BATCH";
     $("#exp").textContent = S.exporterar ? "EXPORTING " + Math.round((S.expP || 0) * 100) + " %" : "EXPORT";
     ritaLista(); ritaKedja(); ritaPanel();
   }
@@ -473,9 +572,13 @@
   $("#play").onclick = () => spela();
   $("#add").onclick = () => Bridge.send({ t: "add" });
   document.querySelectorAll("#ab button").forEach((b) => (b.onclick = () => sattOrig(b.dataset.v === "1")));
-  document.querySelectorAll("#bits button").forEach((b) => (b.onclick = () => { S.bits = Number(b.dataset.v); spara(); ritaAllt(); }));
+  $("#bits").onclick = () => { S.bits = S.bits === 24 ? 16 : 24; spara(); ritaAllt(); };
   $("#match").onclick = () => { S.match = !S.match; Bridge.send({ t: "match", on: S.match }); spara(); ritaAllt(); };
   $("#nolla").onclick = () => Bridge.send({ t: "reset" });
+  $("#preset").onclick = (e) => { e.stopPropagation(); if (S.cur && S.cur.ok) presetMeny(e.currentTarget); };
+  $("#auto").onclick = (e) => { e.stopPropagation(); if (S.cur && S.cur.ok && !S.autoPagar) autoMeny(e.currentTarget); };
+  $("#batch").onclick = (e) => { e.stopPropagation(); if (!S.batchPagar) batchMeny(e.currentTarget); };
+  $("#angra").onclick = () => { const t = S.cur, a = S.angra; if (!t || !t.ok || !a || a.id !== t.id) return; S.angra = null; t.mods = a.mods; S.vald = Math.min(S.vald, Math.max(0, t.mods.length - 1)); kedjaTillMotor(); spara(); ritaAllt(); };
   $("#exp").onclick = () => { if (!S.cur || !S.cur.ok || S.exporterar) return; S.exporterar = true; S.expP = 0; Bridge.send({ t: "export", bits: S.bits }); ritaAllt(); };
   function sattTema(t) { document.documentElement.dataset.tema = t; S.spar.tema = t; prickar($("#ver"), "MASTER " + S.version); }
   $("#tema").onclick = () => { sattTema(document.documentElement.dataset.tema === "mork" ? "ljus" : "mork"); spara(); };
@@ -497,7 +600,7 @@
   // ---------------------------------------------------------------------------------------- från bryggan
   Bridge.on.init = (m) => {
     S.version = m.version || ""; S.defs = m.defs; S.web = !!m.web;
-    try { const s = m.store ? JSON.parse(m.store) : null; if (s && typeof s === "object") { S.spar = Object.assign(S.spar, s); if (!S.spar.kedjor || typeof S.spar.kedjor !== "object") S.spar.kedjor = {}; } } catch (e) { /* trasig sparfil: b\u00f6rja om */ }
+    try { const s = m.store ? JSON.parse(m.store) : null; if (s && typeof s === "object") { S.spar = Object.assign(S.spar, s); if (!S.spar.kedjor || typeof S.spar.kedjor !== "object") S.spar.kedjor = {}; if (!S.spar.presets || typeof S.spar.presets !== "object") S.spar.presets = {}; } } catch (e) { /* trasig sparfil: b\u00f6rja om */ }
     S.match = S.spar.match !== false; S.bits = S.spar.bits === 16 ? 16 : 24;
     sattTema(S.spar.tema === "mork" || S.spar.tema === "ljus" ? S.spar.tema : window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "mork" : "ljus");
     if (!S.web) $("#tips").textContent = "DROP WAV OR AIFF FILES ON THE WINDOW";
@@ -533,10 +636,37 @@
     if (m.state === "done") toast("Exported " + m.namn + "  \u00b7  " + m.bits + " bit, " + m.fs / 1000 + " kHz  \u00b7  " + lu(m.lufs, "LUFS") + ", " + lu(m.tp, "dBTP"), 9000);
     else if (m.state === "fel") toast("Export failed: " + (m.fel || ""));   // "avbrutet" (man stängde spara-rutan) säger inget
   };
+  Bridge.on.auto = (m) => {
+    if (m.state === "run") { S.autoP = m.p; $("#auto").textContent = "AUTO " + Math.round(m.p * 100) + " %"; return; }
+    S.autoPagar = false;
+    if (m.state === "done" && S.cur && S.cur.ok && m.id === S.cur.id) {
+      bytKedja(modsFran(m.mods));
+      toast("AUTO  \u00b7  " + lu(m.lufsIn) + " \u2192 " + lu(m.lufs, "LUFS") + "  \u00b7  " + lu(m.tp, "dBTP") + flaggTxt(m.flagga) + "  \u00b7  UNDO takes the old chain back", 10000);
+    } else { if (m.state === "fel") toast("AUTO failed: " + (m.fel || "")); ritaAllt(); }
+  };
+  Bridge.on.batch = (m) => {
+    if (m.state === "klar") {
+      S.batchPagar = false;
+      if (m.avbrutet) { S.tracks.forEach((t) => { if (t.batch && t.batch.state === "vantar") t.batch = null; }); ritaAllt(); return; }   // man stängde mapprutan
+      ritaAllt();
+      const fel = S.tracks.filter((t) => t.batch && t.batch.state === "fel").length;
+      toast(m.fel ? "Batch: " + m.fel : m.antal ? "Batch done  \u00b7  " + m.antal + " track" + (m.antal === 1 ? "" : "s") + " in " + m.namn + (fel ? "  \u00b7  " + fel + " failed" : "") : "Batch: nothing was exported.", 12000);
+      return;
+    }
+    const t = S.tracks.find((x) => x.id === m.id); if (!t) return;
+    t.batch = m.state === "run" ? { state: "run", p: m.p } : m;
+    if (m.state === "done" && m.mods) {   // AUTO i batch: låten får den kedjan, så att den finns där när man öppnar låten
+      S.spar.kedjor[t.nyckel] = m.mods.map((x) => ({ typ: x.typ, on: x.on !== false, p: x.p.slice() }));
+      if (t === S.cur && t.ok) { S.angra = { id: t.id, mods: kopia(t.mods) }; t.mods = modsFran(m.mods); kedjaTillMotor(); }
+      spara();
+    }
+    if (m.state === "run") { ritaLista(); return; }
+    ritaAllt();
+  };
   Bridge.on.kurva = (m) => { if (panel && m.id === kurvaNr) panel.kurva = m.v; };
   Bridge.on.fel = (m) => { S.exporterar = false; toast(m.fel || "Something went wrong."); ritaAllt(); };
 
-  window.__master = { S, MV };   // för testerna
+  window.__master = { S, MV, FABRIK, MAL };   // för testerna
   ritaAllt();
   requestAnimationFrame(bild);
   Bridge.start();

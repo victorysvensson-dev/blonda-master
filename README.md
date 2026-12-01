@@ -7,6 +7,23 @@ Steg ett (den här versionen) är fristående: man lägger in egna ljudfiler. Po
 Steg två blir synken: inskickade låtar och demos listas i programmet, och mastern sparas som en egen version
 bredvid originalet (originalet skrivs aldrig över), för admin och editors.
 
+## 0.2.0
+
+- **PRESET**: hela kedjan som preset. Fem från BLONDA (CLEAN, GLUE, LOUD, CLUB, SLEEP) och egna: skriv ett namn under
+  SAVE THIS CHAIN AS. Egna presets tas bort med krysset. Fabrikens presets är utgångspunkter, inte facit.
+- **AUTO**: automatisk mastring mot ett mål: STREAMING (-14 LUFS), LOUD (-11), CLUB (-9) eller SLEEP (-18), alla med
+  taket -1 dBTP. AUTO lyssnar igenom låten (ljudstyrka, sann topp, klangbalans i fem band, bas i sidorna), ställer
+  TON, TRYCK (bara om låten är mycket mer dynamisk än målet ger plats för), BREDD (mono i basen, bara om sidorna har
+  mycket bas) och TAK, och kör sedan låten genom kedjan och justerar nivån tills ljudstyrkan träffar målet.
+  Klangen rättas försiktigt: halva avvikelsen, först efter 2 dB, aldrig mer än 2,5 dB, och SLEEP görs aldrig ljusare.
+  Säger till om den stannar före målet för att dynamiken annars krossas. Resultatet är en vanlig kedja att justera.
+- **UNDO** tar tillbaka kedjan som låg före ett preset eller AUTO.
+- **BATCH**: mastra och exportera alla låtar i listan på en gång: med varje låts egen kedja, med AUTO mot ett mål
+  eller med samma preset på alla. Rapport per låt (LUFS in och ut, sann topp, LRA) som `BLONDA MASTER report.csv`.
+  På webben kommer allt som en zip; i Mac-appen väljer man en mapp. Med AUTO får varje låt sin kedja sparad.
+- Bitdjupet är en enda knapp (24 BIT / 16 BIT), LEVEL MATCH heter MATCH, och transportraden bryter rad i smala fönster.
+- Rättat: i smala fönster hamnade EXPORT ovanpå mätarna.
+
 ## 0.1.0
 
 - Låtlista: lägg till WAV eller AIFF (knappen ADD eller släpp filerna på fönstret). Varje låt har sin egen kedja,
@@ -46,7 +63,8 @@ allra närmast halva samplingsfrekvensen (20–24 kHz, t.ex. rent brus) kan på 
 ## Ännu inte
 
 - Synken mot portalen (steg två).
-- Fler pluggar (mättnad/band, flerbandskompressor, de-esser), förinställningar, referenslåt.
+- Fler pluggar (mättnad/band, flerbandskompressor, de-esser), referenslåt, leveransmål, albumläge.
+- AUTO väljer nivå och försiktig klang; den lyssnar inte efter genre och ersätter inte öron.
 - Omsampling vid export (t.ex. 48 → 44,1 kHz).
 - Pluggarnas klang är en första version: mätarna följer standarder och är rätt, men hur TRYCK och TAK *låter*
   ska stämmas av mot öronen.
@@ -54,7 +72,7 @@ allra närmast halva samplingsfrekvensen (20–24 kHz, t.ex. rent brus) kan på 
 ## Så hänger det ihop
 
 ```
-core/      ljudkärnan (C++, inga beroenden): filter.h, matare.h, pluggar.h, master_core.h
+core/      ljudkärnan (C++, inga beroenden): filter.h, matare.h, pluggar.h, master_core.h, auto.h
 ui/        gränssnittet (HTML/CSS/JS), samma för app och webb; bridge.js är enda kopplingen till ljudet
 web/       webben: master_wasm.cpp (kärnan som WebAssembly), worklet.js (ljudtråden), arbetare.js (filer, analys, export)
 app/       Mac-appen: Main.cpp (JUCE: fönster, ljudkort, filer, export), mac_webbvy.mm (släppta filer)

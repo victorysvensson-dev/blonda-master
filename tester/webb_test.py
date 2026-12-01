@@ -142,7 +142,7 @@ with sync_playwright() as p:
     krav(m[1] == 1 and m[0] > 44100, "uppspelningen går i 44,1 kHz")
     pg.click("#tema"); pg.wait_for_timeout(700); pg.screenshot(path=f"{UT}/07_mork_musik.png")
     # export 16 bitar med dither
-    pg.click("#bits button[data-v='16']")
+    pg.click("#bits")
     with pg.expect_download(timeout=30000) as dl: pg.click("#exp")
     ut = f"{TMP}/ut16.wav"; dl.value.save_as(ut)
     x, fs2, bits2, tag = las_wav(ut)
@@ -157,6 +157,49 @@ with sync_playwright() as p:
     krav(c["mods"] == "1,2,4" and c["g"] == 6, f"låt ett minns sin kedja ({c['mods']}, TAK +{c['g']:.0f} dB)")
     pg.reload(); pg.wait_for_timeout(800)
     krav(pg.evaluate("document.documentElement.dataset.tema") == "mork", "temat sparas")
+    # ---------------------------------------------------------------- 0.2: presets, AUTO, batch
+    pg.click("#tema"); pg.wait_for_timeout(200)
+    with pg.expect_file_chooser() as fc: pg.click("#add")
+    fc.value.set_files([f"{TMP}/Ton 1k -20.wav", f"{TMP}/Musik 44k.wav"])
+    pg.wait_for_function("__master.S.cur && __master.S.cur.ok", timeout=20000)
+    pg.click("#lista .lat:nth-child(2)")
+    pg.wait_for_function("__master.S.cur && __master.S.cur.ok && __master.S.cur.fs === 44100", timeout=20000)
+    # preset från fabriken
+    pg.click("#preset"); pg.wait_for_timeout(200); pg.screenshot(path=f"{UT}/08_presetmeny.png")
+    pg.click("#meny button:has-text('CLUB')"); pg.wait_for_timeout(300)
+    c = pg.evaluate("({mods: __master.S.cur.mods.map(m => m.typ).join(), tak: __master.S.cur.mods[3].p[1], undo: !document.querySelector('#angra').hidden})")
+    krav(c["mods"] == "1,2,3,4" and c["tak"] == -0.5 and c["undo"], f"preset CLUB ställer kedjan ({c['mods']}, tak {c['tak']}) och UNDO visas")
+    # spara eget preset, ångra, ladda det egna
+    pg.click("#preset"); pg.fill("#meny input", "min test"); pg.click("#meny .inm button"); pg.wait_for_timeout(200)
+    pg.click("#angra"); pg.wait_for_timeout(200)
+    krav(pg.evaluate("__master.S.cur.mods.map(m => m.typ).join()") == "1,4", "UNDO tar tillbaka kedjan som var")
+    pg.click("#preset"); pg.click("#meny button:has-text('MIN TEST')"); pg.wait_for_timeout(300)
+    krav(pg.evaluate("__master.S.cur.mods.map(m => m.typ).join()") == "1,2,3,4" and pg.evaluate("__master.S.cur.mods[3].p[1]") == -0.5, "eget preset MIN TEST sparas och laddas")
+    # AUTO mot -14
+    pg.click("#angra"); pg.wait_for_timeout(200)
+    pg.click("#auto"); pg.wait_for_timeout(200); pg.screenshot(path=f"{UT}/09_automeny.png")
+    pg.click("#meny button:has-text('STREAMING')")
+    pg.wait_for_function("!__master.S.autoPagar", timeout=60000)
+    pg.wait_for_function("__master.S.full && __master.S.full.state === 'done' && Math.abs(__master.S.full.lufs + 14) < 0.3", timeout=30000)
+    f = pg.evaluate("__master.S.full")
+    krav(abs(f["lufs"] + 14) < 0.2 and f["tp"] <= -0.98, f"AUTO mot -14 LUFS: hela mastern {f['lufs']:.2f} LUFS, {f['tp']:.2f} dBTP")
+    pg.wait_for_timeout(400); pg.screenshot(path=f"{UT}/10_auto_klar.png")
+    # batch: AUTO mot -11 på båda låtarna -> en zip med två WAV och en rapport
+    import zipfile, io
+    pg.click("#batch"); pg.wait_for_timeout(200); pg.screenshot(path=f"{UT}/11_batchmeny.png")
+    with pg.expect_download(timeout=120000) as dl: pg.click("#meny button:has-text('LOUD') >> nth=0")
+    zp = f"{TMP}/batch.zip"; dl.value.save_as(zp)
+    z = zipfile.ZipFile(zp)
+    krav(z.testzip() is None and sorted(z.namelist()) == ["BLONDA MASTER report.csv", "Musik 44k_MASTER.wav", "Ton 1k -20_MASTER.wav"], f"batch: zip med {', '.join(sorted(z.namelist()))}")
+    rapport = z.read("BLONDA MASTER report.csv").decode().strip().splitlines()
+    ut = [r.split(",") for r in rapport[1:]]
+    krav(len(ut) == 2 and all(abs(float(r[2]) + 11) < 0.25 and float(r[3]) <= -0.9 for r in ut), "batch: rapporten visar " + " | ".join(f"{r[0]} {r[1]} -> {r[2]} LUFS, {r[3]} dBTP" for r in ut))
+    open(f"{TMP}/b1.wav", "wb").write(z.read("Musik 44k_MASTER.wav"))
+    x, fs2, bits2, _ = las_wav(f"{TMP}/b1.wav")
+    krav(fs2 == 44100 and x.shape[0] == 44100 * 8 and float(np.max(np.abs(x))) <= 10 ** (-1 / 20) + 1e-4, f"batch: WAV-filen i zip:en är hel ({fs2} Hz, {x.shape[0]} sampel, topp {20 * math.log10(float(np.max(np.abs(x)))):.2f} dBFS)")
+    pg.wait_for_function("!__master.S.batchPagar", timeout=20000)
+    krav(pg.evaluate("__master.S.tracks.every(t => t.batch && t.batch.state === 'done')"), "batch: båda låtarna står som klara i listan")
+    pg.wait_for_timeout(300); pg.screenshot(path=f"{UT}/12_batch_klar.png")
     krav(not logs, "inga fel eller varningar i konsolen" + ("" if not logs else ": " + " | ".join(logs[:6])))
     b.close()
 

@@ -7,7 +7,7 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <juce_gui_extra/juce_gui_extra.h>
 
-#include "master_core.h"
+#include "auto.h"
 
 #ifndef MASTER_VERSION
  #define MASTER_VERSION "0.0.0"
@@ -39,6 +39,61 @@ struct Lat {   // en inläst låt
 };
 
 juce::var tal(double v) { return std::isfinite(v) ? juce::var(v) : juce::var(bm::kTyst); }
+
+// läser en ljudfil till två kanaler; ger null och en feltext om det inte går
+std::shared_ptr<Lat> lasFil(juce::AudioFormatManager& format, const juce::File& f, juce::String& felText) {
+    auto ny = std::make_shared<Lat>();
+    std::unique_ptr<juce::AudioFormatReader> r(format.createReaderFor(f));
+    if (r == nullptr) felText = "This file type cannot be read. Use WAV or AIFF.";
+    else if (r->lengthInSamples <= 0) felText = "The file is empty.";
+    else if (r->lengthInSamples > 0x7fffff00LL) felText = "The file is too long.";
+    else {
+        const int n = (int)r->lengthInSamples;
+        ny->fs = r->sampleRate; ny->bits = (int)r->bitsPerSample; ny->flyt = r->usesFloatingPointData; ny->ch = (int)r->numChannels;
+        ny->buf.setSize(2, n);
+        if (!r->read(&ny->buf, 0, n, 0, true, true)) felText = "The file could not be read.";
+        else if (r->numChannels == 1) ny->buf.copyFrom(1, 0, ny->buf, 0, 0, n);
+    }
+    return felText.isEmpty() ? ny : nullptr;
+}
+
+// skriver en WAV (16 bitar: med dither). Först till en fil bredvid, sedan namnbyte, så att en halv fil aldrig
+// ligger kvar under rätt namn. Ger en feltext, eller tomt när det gick bra.
+juce::String skrivWav(const juce::File& mal, juce::AudioBuffer<float>& ut, double fs, int bits) {
+    if (bits == 16) { uint32_t st = (uint32_t)juce::Time::currentTimeMillis() | 1u; bm::ditra16(ut.getWritePointer(0), ut.getNumSamples(), st); bm::ditra16(ut.getWritePointer(1), ut.getNumSamples(), st); }
+    const auto tmp = mal.getSiblingFile(mal.getFileName() + ".part");
+    tmp.deleteFile();
+    juce::String felText;
+    {
+        std::unique_ptr<juce::OutputStream> strom = tmp.createOutputStream();
+        if (strom == nullptr) felText = "The file could not be written there.";
+        else {
+            juce::WavAudioFormat wav;
+            auto skrivare = wav.createWriterFor(strom, juce::AudioFormatWriterOptions {}.withSampleRate(fs).withNumChannels(2).withBitsPerSample(bits));
+            if (skrivare == nullptr) felText = "The WAV file could not be created.";
+            else if (!skrivare->writeFromAudioSampleBuffer(ut, 0, ut.getNumSamples())) felText = "Writing failed (is the disk full?).";
+        }
+    }
+    if (felText.isEmpty() && !tmp.moveFileTo(mal)) felText = "The file could not be saved under that name.";
+    if (felText.isNotEmpty()) tmp.deleteFile();
+    return felText;
+}
+
+// en plugg i en kedja som skickas med ett batchjobb
+struct Mod { int typ = 0; bool pa = true; double p[bm::kMaxParam] = {}; };
+
+// AUTO:s kedja som lista för gränssnittet: [{ typ, on, p: [...] }], bara de pluggar som används
+juce::var autoMods(const bm::Auto::Resultat& r) {
+    juce::Array<juce::var> mods;
+    for (int s = 0; s < bm::Auto::kPlatser; ++s) {
+        if (!r.typ[s]) continue;
+        juce::DynamicObject::Ptr o = new juce::DynamicObject();
+        juce::Array<juce::var> p; for (double v : r.p[s]) p.add(v);
+        o->setProperty("typ", r.typ[s]); o->setProperty("on", true); o->setProperty("p", p);
+        mods.add(o.get());
+    }
+    return mods;
+}
 }  // namespace
 
 // ============================================================================================ fönstrets innehåll
@@ -66,8 +121,9 @@ public:
     }
     ~Huvud() override {
         stopTimer();
-        ++omgang;
+        ++omgang; stang = true;
         pool.removeAllJobs(true, 8000);
+        poolB.removeAllJobs(true, 8000);
         enheter.removeAudioCallback(this);
     }
     void resized() override { web.setBounds(getLocalBounds()); }
@@ -124,7 +180,7 @@ private:
         if (++webbvyRakna >= 30) { webbvyRakna = 0; if (auto* p = getPeer()) masterSlappGenomWebbvyn(p->getNativeHandle()); }
        #endif
         if (!redo) return;
-        if (analysOm > 0 && !exporterar && --analysOm == 0) analysera();   // medan en export pågår väntar analysen
+        if (analysOm > 0 && !exporterar && !autoPagar && --analysOm == 0) analysera();   // medan en export eller AUTO pågår väntar analysen
         double v[bm::Motor::mAntal]; motor.matvarden(v);
         juce::Array<juce::var> va, sp, go;
         for (double x : v) va.add(tal(x));
@@ -206,6 +262,8 @@ private:
         else if (t == "match") motor.sattMatch((bool)m["on"]);
         else if (t == "reset") motor.nollaMatare();
         else if (t == "export") exportera((int)m["bits"] == 16 ? 16 : 24);
+        else if (t == "auto") korAuto((double)m["lufs"], (double)m["tak"]);
+        else if (t == "batch") batch(m);
         else if (t == "kurva") {
             double p[bm::kMaxParam] {};
             if (const auto* a = m["p"].getArray()) for (int i = 0; i < juce::jmin(bm::kMaxParam, a->size()); ++i) p[i] = (double)a->getReference(i);
@@ -257,27 +315,14 @@ private:
         if (it == filer.end()) { inlastFel(id, "The file is no longer available."); return; }
         const juce::File f = it->second;
         const int min = ++omgang;
-        analysOm = 0;
+        analysOm = 0; autoPagar = false;
         motor.spela(false);
         juce::Component::SafePointer<Huvud> jag(this);
         pool.addJob([this, jag, id, f, min] {
-            auto ny = std::make_shared<Lat>();
-            ny->id = id;
             juce::String felText;
             juce::Array<juce::var> toppar;
-            {
-                std::unique_ptr<juce::AudioFormatReader> r(format.createReaderFor(f));
-                if (r == nullptr) felText = "This file type cannot be read. Use WAV or AIFF.";
-                else if (r->lengthInSamples <= 0) felText = "The file is empty.";
-                else if (r->lengthInSamples > 0x7fffff00LL) felText = "The file is too long.";
-                else {
-                    const int n = (int)r->lengthInSamples;
-                    ny->fs = r->sampleRate; ny->bits = (int)r->bitsPerSample; ny->flyt = r->usesFloatingPointData; ny->ch = (int)r->numChannels;
-                    ny->buf.setSize(2, n);
-                    if (!r->read(&ny->buf, 0, n, 0, true, true)) felText = "The file could not be read.";
-                    else if (r->numChannels == 1) ny->buf.copyFrom(1, 0, ny->buf, 0, 0, n);
-                }
-            }
+            auto ny = lasFil(format, f, felText);
+            if (ny) ny->id = id;
             if (felText.isEmpty() && min == omgang.load()) {
                 // originalets mätvärden: hela låten genom en tom kedja
                 const int n = ny->buf.getNumSamples();
@@ -377,22 +422,7 @@ private:
                 juce::String felText;
                 if (!korAllt(*off, *l, &ut, min, "exp")) felText = "Interrupted.";
                 else {
-                    if (bits == 16) { uint32_t st = (uint32_t)juce::Time::currentTimeMillis() | 1u; bm::ditra16(ut.getWritePointer(0), ut.getNumSamples(), st); bm::ditra16(ut.getWritePointer(1), ut.getNumSamples(), st); }
-                    // skriv först till en fil bredvid och byt sedan namn, så att en halv fil aldrig ligger kvar under rätt namn
-                    const auto tmp = mal.getSiblingFile(mal.getFileName() + ".part");
-                    tmp.deleteFile();
-                    {
-                        std::unique_ptr<juce::OutputStream> strom = tmp.createOutputStream();
-                        if (strom == nullptr) felText = "The file could not be written there.";
-                        else {
-                            juce::WavAudioFormat wav;
-                            auto skrivare = wav.createWriterFor(strom, juce::AudioFormatWriterOptions {}.withSampleRate(l->fs).withNumChannels(2).withBitsPerSample(bits));
-                            if (skrivare == nullptr) felText = "The WAV file could not be created.";
-                            else if (!skrivare->writeFromAudioSampleBuffer(ut, 0, ut.getNumSamples())) felText = "Writing failed (is the disk full?).";
-                        }
-                    }
-                    if (felText.isEmpty() && !tmp.moveFileTo(mal)) felText = "The file could not be saved under that name.";
-                    if (felText.isNotEmpty()) tmp.deleteFile();
+                    felText = skrivWav(mal, ut, l->fs, bits);
                 }
                 const double lufs = off->m.mat.ls.integrerad(), tp = bm::lin2db(off->m.mat.tpMax), lra = off->m.mat.ls.lra();
                 juce::MessageManager::callAsync([jag, l, felText, lufs, tp, lra, bits, mal] {
@@ -404,6 +434,149 @@ private:
                     o->setProperty("lufs", tal(lufs)); o->setProperty("tp", tal(tp)); o->setProperty("lra", tal(lra));
                     jag->skicka(o.get());
                     jag->analysOm = 3;   // analysen avbröts av exporten: kör den igen
+                });
+            });
+        });
+    }
+
+    // ---------------------------------------------------------------- AUTO: automatisk mastring av den öppna låten
+    void korAuto(double lufs, double tak) {
+        if (!lat || autoPagar) return;
+        analysOm = 0; autoPagar = true;
+        const int min = ++omgang;
+        auto l = lat;
+        juce::Component::SafePointer<Huvud> jag(this);
+        pool.addJob([this, jag, l, min, lufs, tak] {
+            auto au = std::make_unique<bm::Auto>();
+            au->start(l->buf.getReadPointer(0), l->buf.getReadPointer(1), l->buf.getNumSamples(), l->fs, lufs, tak);
+            double senast = 0;
+            const auto id = l->id;
+            while (!au->klar()) {
+                const double p = au->steg(32768);
+                if (min != omgang.load()) return;
+                const double nu = juce::Time::getMillisecondCounterHiRes();
+                if (nu - senast > 60) {
+                    senast = nu;
+                    juce::MessageManager::callAsync([jag, id, p, min] {
+                        if (jag == nullptr || min != jag->omgang.load()) return;
+                        auto o = medd("auto"); o->setProperty("id", id); o->setProperty("state", "run"); o->setProperty("p", p); jag->skicka(o.get());
+                    });
+                }
+            }
+            const bm::Auto::Resultat r = au->res;
+            juce::MessageManager::callAsync([jag, id, r, min] {
+                if (jag == nullptr || min != jag->omgang.load()) return;
+                jag->autoPagar = false;
+                auto o = medd("auto"); o->setProperty("id", id); o->setProperty("state", "done"); o->setProperty("p", 1.0);
+                o->setProperty("mods", autoMods(r)); o->setProperty("lufsIn", tal(r.lufsIn)); o->setProperty("tpIn", tal(r.tpIn));
+                o->setProperty("lufs", tal(r.lufsUt)); o->setProperty("tp", tal(r.tpUt)); o->setProperty("lra", tal(r.lraUt)); o->setProperty("flagga", r.flagga);
+                jag->skicka(o.get());
+            });
+        });
+    }
+
+    // ---------------------------------------------------------------- batch: flera låtar i rad till en mapp
+    // Körs i en egen tråd, så att den öppna låten kan spelas och analyseras som vanligt under tiden.
+    struct BatchLat { juce::String id; juce::File fil; bool arAuto = false; double lufs = -14, tak = -1; std::vector<Mod> mods; };
+
+    void batchSkicka(const juce::String& id, const char* state, std::function<void(juce::DynamicObject&)> fyll = {}) {
+        juce::Component::SafePointer<Huvud> jag(this);
+        juce::MessageManager::callAsync([jag, id, state, fyll] {
+            if (jag == nullptr) return;
+            auto o = medd("batch"); if (id.isNotEmpty()) o->setProperty("id", id); o->setProperty("state", state);
+            if (fyll) fyll(*o);
+            jag->skicka(o.get());
+        });
+    }
+
+    void batch(const juce::var& m) {
+        const auto* items = m["items"].getArray();
+        if (items == nullptr || batchPagar) return;
+        auto lista = std::make_shared<std::vector<BatchLat>>();
+        for (const auto& it : *items) {
+            BatchLat b; b.id = it["id"].toString();
+            const auto f = filer.find(b.id.toStdString());
+            if (f == filer.end()) continue;
+            b.fil = f->second;
+            if (it["auto"].isObject()) { b.arAuto = true; b.lufs = (double)it["auto"]["lufs"]; b.tak = (double)it["auto"]["tak"]; }
+            else if (const auto* mods = it["mods"].getArray())
+                for (const auto& mv : *mods) {
+                    Mod md; md.typ = (int)mv["typ"]; md.pa = (bool)mv["on"];
+                    if (const auto* p = mv["p"].getArray()) for (int k = 0; k < juce::jmin(bm::kMaxParam, p->size()); ++k) md.p[k] = (double)p->getReference(k);
+                    if (md.typ > 0 && md.typ < bm::kAntalTyper && (int)b.mods.size() < bm::Motor::kPlatser) b.mods.push_back(md);
+                }
+            lista->push_back(std::move(b));
+        }
+        const int bits = (int)m["bits"] == 16 ? 16 : 24;
+        const auto start = lista->empty() ? juce::File() : lista->front().fil.getParentDirectory();
+        valjare = std::make_unique<juce::FileChooser>("Choose a folder for the masters", start);
+        valjare->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories, [this, lista, bits](const juce::FileChooser& fc) {
+            const auto mapp = fc.getResult();
+            if (mapp == juce::File() || !mapp.isDirectory() || lista->empty()) { batchSkicka({}, "klar", [](juce::DynamicObject& o) { o.setProperty("antal", 0); o.setProperty("avbrutet", true); }); return; }
+            batchPagar = true;
+            poolB.addJob([this, lista, bits, mapp] {
+                juce::StringArray rader; rader.add("File,LUFS in,LUFS out,True peak (dBTP),LRA (LU),Bits,Sample rate (Hz)");
+                int antal = 0;
+                const auto t1 = [](double v) { return v > -99 ? juce::String(v, 1) : juce::String(); };
+                for (const auto& b : *lista) {
+                    if (stang.load()) return;
+                    const auto id = b.id;
+                    double senast = 0;
+                    const auto framsteg = [&](double p) {
+                        const double nu = juce::Time::getMillisecondCounterHiRes();
+                        if (nu - senast < 80) return;
+                        senast = nu;
+                        batchSkicka(id, "run", [p](juce::DynamicObject& o) { o.setProperty("p", p); });
+                    };
+                    juce::String felText;
+                    auto l = lasFil(format, b.fil, felText);
+                    if (!l) { batchSkicka(id, "fel", [felText](juce::DynamicObject& o) { o.setProperty("fel", felText); }); continue; }
+                    const int n = l->buf.getNumSamples();
+                    const float* il = l->buf.getReadPointer(0); const float* ir = l->buf.getReadPointer(1);
+                    std::vector<Mod> mods = b.mods;
+                    double lufsIn = bm::kTyst;
+                    juce::var modsUt;
+                    if (b.arAuto) {
+                        auto au = std::make_unique<bm::Auto>();
+                        au->start(il, ir, n, l->fs, b.lufs, b.tak);
+                        while (!au->klar()) { framsteg(0.75 * au->steg(32768)); if (stang.load()) return; }
+                        lufsIn = au->res.lufsIn; modsUt = autoMods(au->res);
+                        mods.clear();
+                        for (int s = 0; s < bm::Auto::kPlatser; ++s) if (au->res.typ[s]) { Mod md; md.typ = au->res.typ[s]; for (int k = 0; k < bm::kMaxParam; ++k) md.p[k] = au->res.p[s][k]; mods.push_back(md); }
+                    } else {
+                        auto o = std::make_unique<bm::Offline>(); o->m.forbered(l->fs);
+                        o->start(il, ir, n, nullptr, nullptr);
+                        while (!o->klar()) { framsteg(0.3 * (double)o->steg(65536) / (double)o->totalt()); if (stang.load()) return; }
+                        lufsIn = o->m.mat.ls.integrerad();
+                    }
+                    auto off = std::make_unique<bm::Offline>(); off->m.forbered(l->fs);
+                    for (int i = 0; i < (int)mods.size(); ++i) { off->m.sattPlugg(i, mods[(size_t)i].typ); for (int k = 0; k < bm::kMaxParam; ++k) off->m.sattParam(i, k, mods[(size_t)i].p[k]); off->m.sattPa(i, mods[(size_t)i].pa); }
+                    juce::AudioBuffer<float> ut(2, n);
+                    off->start(il, ir, n, ut.getWritePointer(0), ut.getWritePointer(1));
+                    const double a0 = b.arAuto ? 0.75 : 0.3;
+                    while (!off->klar()) { framsteg(a0 + (1.0 - a0) * (double)off->steg(65536) / (double)off->totalt()); if (stang.load()) return; }
+                    const double lufs = off->m.mat.ls.integrerad(), tp = bm::lin2db(off->m.mat.tpMax), lra = off->m.mat.ls.lra();
+                    // skriv aldrig över en fil som redan finns: lägg till en siffra
+                    const auto bas = b.fil.getFileNameWithoutExtension() + "_MASTER";
+                    auto mal = mapp.getChildFile(bas + ".wav");
+                    for (int k = 2; mal.exists(); ++k) mal = mapp.getChildFile(bas + " " + juce::String(k) + ".wav");
+                    felText = skrivWav(mal, ut, l->fs, bits);
+                    if (felText.isNotEmpty()) { batchSkicka(id, "fel", [felText](juce::DynamicObject& o) { o.setProperty("fel", felText); }); continue; }
+                    ++antal;
+                    const auto namn = mal.getFileName();
+                    rader.add("\"" + namn.replace("\"", "\"\"") + "\"," + t1(lufsIn) + "," + t1(lufs) + "," + t1(tp) + "," + juce::String(lra, 1) + "," + juce::String(bits) + "," + juce::String((int)l->fs));
+                    batchSkicka(id, "done", [namn, lufsIn, lufs, tp, lra, modsUt](juce::DynamicObject& o) {
+                        o.setProperty("namn", namn); o.setProperty("lufsIn", tal(lufsIn)); o.setProperty("lufs", tal(lufs)); o.setProperty("tp", tal(tp)); o.setProperty("lra", tal(lra));
+                        if (modsUt.isArray()) o.setProperty("mods", modsUt);
+                    });
+                }
+                if (antal > 0) mapp.getChildFile("BLONDA MASTER report.csv").replaceWithText(rader.joinIntoString("\r\n") + "\r\n");
+                const auto mappNamn = mapp.getFileName();
+                juce::Component::SafePointer<Huvud> jag(this);
+                juce::MessageManager::callAsync([jag, antal, mappNamn] {
+                    if (jag == nullptr) return;
+                    jag->batchPagar = false;
+                    auto o = medd("batch"); o->setProperty("state", "klar"); o->setProperty("antal", antal); o->setProperty("namn", "the folder " + mappNamn); jag->skicka(o.get());
                 });
             });
         });
@@ -422,11 +595,13 @@ private:
     std::map<std::string, juce::File> filer; int filNr = 0;
     std::atomic<int> omgang {0};   // ökas när ett nytt jobb startar: äldre jobb avbryts
     int analysOm = 0;              // timerns steg kvar tills analysen körs (0 = ingen väntar)
-    bool redo = false, exporterar = false;
+    bool redo = false, exporterar = false, autoPagar = false, batchPagar = false;
+    std::atomic<bool> stang {false};   // appen stängs: batchen avbryts
     juce::String startFel;
     juce::StringArray vidStart;
     std::unique_ptr<juce::FileChooser> valjare;
     juce::ThreadPool pool {1};
+    juce::ThreadPool poolB {1};        // batchen
     int webbvyRakna = 25;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(Huvud)

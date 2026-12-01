@@ -20,7 +20,7 @@
   </header>
   <main>
     <section id="lat">
-      <div class="rub"><span>TRACKS</span><button id="add" class="kn"><svg class="ic s" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>ADD</button></div>
+      <div class="rub"><span>TRACKS</span><span class="fj"></span><button id="batch" class="kn">BATCH</button><button id="add" class="kn"><svg class="ic s" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>ADD</button></div>
       <div id="lista"></div>
       <div id="tips">DROP WAV OR AIFF FILES ANYWHERE</div>
     </section>
@@ -30,11 +30,12 @@
         <button id="play" class="rund" aria-label="Play or stop"><svg class="ic" viewBox="0 0 24 24"><path class="pl" d="M8 5.5v13l11-6.5z"/><path class="st" d="M7 7h10v10H7z"/></svg></button>
         <div id="tid">0:00.0 <i>/ 0:00</i></div>
         <div class="seg" id="ab"><button data-v="0" class="on">MASTER</button><button data-v="1">ORIGINAL</button></div>
-        <button id="match" class="kn vx">LEVEL MATCH</button>
+        <button id="match" class="kn vx" title="Play master and original equally loud">MATCH</button>
         <span class="fj"></span>
-        <div class="seg" id="bits"><button data-v="24" class="on">24 BIT</button><button data-v="16">16 BIT</button></div>
+        <button id="bits" class="kn" title="Export bit depth: 24 bit, or 16 bit with dither">24 BIT</button>
         <button id="exp" class="kn fyll">EXPORT</button>
       </div>
+      <div id="kedjehuvud"><span class="kt">CHAIN</span><button id="preset" class="kn">PRESET</button><button id="auto" class="kn">AUTO</button><button id="angra" class="kn" hidden>UNDO</button><span class="fj"></span><span id="kinfo"></span></div>
       <div id="kedja"></div>
       <div id="panel"></div>
       <div id="spek"><canvas></canvas></div>

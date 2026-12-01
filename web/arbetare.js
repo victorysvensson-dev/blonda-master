@@ -151,6 +151,50 @@ function toppar(W) {   // vågformens översikt: min och max per kolumn (mono)
 
 function fria() { if (pl) e.mm_free(pl); if (pr) e.mm_free(pr); pl = pr = 0; N = 0; }
 
+// läser in ljudet i kärnans minne (ersätter det som låg där) och ställer samplingsfrekvensen
+function laddaLjud(ljud) {
+  if (!ljud.l.length) throw new Error("The file is empty.");
+  fria();
+  fs = ljud.fs; N = ljud.l.length;
+  e.mm_init(fs);
+  pl = e.mm_alloc(N); pr = e.mm_alloc(N);
+  if (!pl || !pr) { fria(); throw new Error("Not enough memory for this file."); }
+  f32(pl, N).set(ljud.l); f32(pr, N).set(ljud.r);
+}
+
+// AUTO: ger kedjan som en lista pluggar + mätvärden; null om ett nyare jobb tog över
+async function auto(lufs, tak, min, framsteg) {
+  e.mm_auto_start(pl, pr, N, lufs, tak);
+  const bit = Math.max(4096, Math.round(fs / 2));
+  let senast = 0;
+  while (!e.mm_auto_klar()) {
+    const p = e.mm_auto_steg(bit), nu = performance.now();
+    if (nu - senast > 40) { senast = nu; framsteg(p); await vila(); if (min !== omgang) return null; }
+  }
+  const r = new Float64Array(e.memory.buffer, e.mm_auto_res(), 6 + 4 * 17);
+  const mods = [];
+  for (let s = 0; s < 4; s++) { const o = 6 + s * 17; if (r[o]) mods.push({ typ: r[o], on: true, p: Array.from(r.subarray(o + 1, o + 17)) }); }
+  return { mods, lufsIn: r[0], tpIn: r[1], lufs: r[2], tp: r[3], lra: r[4], flagga: r[5] };
+}
+// en lista pluggar (i ordning) som kedja för kärnan; rattarna kortas till det pluggen har
+function modsTillKedja(mods) {
+  const slots = mods.slice(0, 8).map((m) => ({ typ: m.typ, on: m.on !== false, p: m.p.slice() }));
+  while (slots.length < 8) slots.push({ typ: 0, on: true, p: [] });
+  return { slots, order: [0, 1, 2, 3, 4, 5, 6, 7] };
+}
+// kör kedjan och ger en färdig WAV; null om ett nyare jobb tog över
+async function exportera(kedja, bits, min, framsteg) {
+  const ul = e.mm_alloc(N), ur = e.mm_alloc(N);
+  if (!ul || !ur) { if (ul) e.mm_free(ul); if (ur) e.mm_free(ur); throw new Error("Not enough memory to export this file."); }
+  try {
+    const res = await kor(kedja, ul, ur, min, framsteg);
+    if (!res) return null;
+    if (bits === 16) { e.mm_ditra16(ul, N); e.mm_ditra16(ur, N); }
+    const wav = skrivWav(f32(ul, N), f32(ur, N), fs, bits === 16 ? 16 : 24);
+    return { wav, res };
+  } finally { e.mm_free(ul); e.mm_free(ur); }
+}
+
 onmessage = async (ev) => {
   const m = ev.data;
   try {
@@ -161,13 +205,7 @@ onmessage = async (ev) => {
       const buf = m.buf || (await m.fil.arrayBuffer());
       let ljud = m.ljud || lasWav(buf) || lasAiff(buf);
       if (!ljud) { postMessage({ t: "avkoda", id: m.id, buf }, [buf]); return; }
-      if (!ljud.l.length) throw new Error("The file is empty.");
-      fria();
-      fs = ljud.fs; N = ljud.l.length;
-      e.mm_init(fs);
-      pl = e.mm_alloc(N); pr = e.mm_alloc(N);
-      if (!pl || !pr) { fria(); throw new Error("Not enough memory for this file."); }
-      f32(pl, N).set(ljud.l); f32(pr, N).set(ljud.r);
+      laddaLjud(ljud);
       const orig = await kor(null, 0, 0, min, () => {});
       if (!orig) return;
       postMessage({ t: "inlast", id: m.id, fs, n: N, bits: ljud.bits, flyt: !!ljud.flyt, ch: ljud.ch, orig, peaks: toppar(1600), l: ljud.l, r: ljud.r }, [ljud.l.buffer, ljud.r.buffer]);
@@ -183,15 +221,38 @@ onmessage = async (ev) => {
     if (m.t === "export") {
       if (!N) return;
       const min = ++omgang;
-      const ul = e.mm_alloc(N), ur = e.mm_alloc(N);
-      if (!ul || !ur) { if (ul) e.mm_free(ul); if (ur) e.mm_free(ur); throw new Error("Not enough memory to export this file."); }
-      const res = await kor(m.kedja, ul, ur, min, (p) => postMessage({ t: "exp", id: m.id, state: "run", p }));
-      if (res) {
-        if (m.bits === 16) { e.mm_ditra16(ul, N); e.mm_ditra16(ur, N); }
-        const wav = skrivWav(f32(ul, N), f32(ur, N), fs, m.bits === 16 ? 16 : 24);
-        postMessage({ t: "exp", id: m.id, state: "done", p: 1, wav, bits: m.bits === 16 ? 16 : 24, fs, ...res }, [wav]);
+      const ut = await exportera(m.kedja, m.bits, min, (p) => postMessage({ t: "exp", id: m.id, state: "run", p }));
+      if (ut) postMessage({ t: "exp", id: m.id, state: "done", p: 1, wav: ut.wav, bits: m.bits === 16 ? 16 : 24, fs, ...ut.res }, [ut.wav]);
+      return;
+    }
+    if (m.t === "auto") {
+      if (!N) return;
+      const min = ++omgang;
+      const r = await auto(m.lufs, m.tak, min, (p) => postMessage({ t: "auto", id: m.id, state: "run", p }));
+      if (r) postMessage({ t: "auto", id: m.id, state: "done", p: 1, ...r });
+      return;
+    }
+    if (m.t === "batch1") {
+      // en låt i en batch: läs in, ställ kedjan (given, eller AUTO mot ett mål) och exportera
+      const min = ++omgang;
+      const buf = m.buf || (m.ljud ? null : await m.fil.arrayBuffer());
+      const ljud = m.ljud || lasWav(buf) || lasAiff(buf);
+      if (!ljud) { postMessage({ t: "avkoda", id: m.id, buf, batch: { kedjaMods: m.kedjaMods, auto: m.auto, bits: m.bits } }, [buf]); return; }
+      laddaLjud(ljud);
+      const steg = (a, b) => (p) => postMessage({ t: "batch1", id: m.id, state: "run", p: a + (b - a) * p });
+      let mods = m.kedjaMods, lufsIn = null;
+      if (m.auto) {
+        const r = await auto(m.auto.lufs, m.auto.tak, min, steg(0, 0.75));
+        if (!r) return;
+        mods = r.mods; lufsIn = r.lufsIn;
+      } else {
+        const o = await kor(null, 0, 0, min, steg(0, 0.3));
+        if (!o) return;
+        lufsIn = o.lufs;
       }
-      e.mm_free(ul); e.mm_free(ur);
+      const ut = await exportera(modsTillKedja(mods), m.bits, min, steg(m.auto ? 0.75 : 0.3, 1));
+      if (ut) postMessage({ t: "batch1", id: m.id, state: "done", p: 1, wav: ut.wav, bits: m.bits === 16 ? 16 : 24, fs, lufsIn, mods, auto: !!m.auto, ...ut.res }, [ut.wav]);
+      fria();
       return;
     }
     if (m.t === "tom") { ++omgang; fria(); return; }

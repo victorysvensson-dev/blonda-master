@@ -6,7 +6,7 @@
 "use strict";
 
 const Bridge = (() => {
-  const on = { init: null, tracks: null, loaded: null, m: null, full: null, exp: null, kurva: null, fel: null };
+  const on = { init: null, tracks: null, loaded: null, m: null, full: null, exp: null, kurva: null, fel: null, auto: null, batch: null };
   const juce = !!(window.__JUCE__ && window.__JUCE__.backend);
 
   // ------------------------------------------------------------------ Mac-appen
@@ -30,7 +30,7 @@ const Bridge = (() => {
   let nu = null;               // den inlästa låten: { id, fs, n, orig }
   let vantar = null;           // låt som håller på att läsas in
   let kedja = null;            // senaste kedjan från gränssnittet
-  let analysT = 0;
+  let analysT = 0, autoPagar = false;
   const fel = (text, id) => on.fel && on.fel({ t: "fel", fel: text, id });
 
   async function start() {
@@ -70,16 +70,68 @@ const Bridge = (() => {
   }
   const post = (m, tr) => { if (node) node.port.postMessage(m, tr || []); };
 
+  async function avkoda(buf) {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    const tmp = new AC();
+    try {
+      const b = await tmp.decodeAudioData(buf);
+      return { l: new Float32Array(b.getChannelData(0)), r: new Float32Array(b.getChannelData(b.numberOfChannels > 1 ? 1 : 0)), fs: b.sampleRate, bits: 0, ch: b.numberOfChannels };
+    } finally { tmp.close(); }
+  }
+
+  // ------------------------------------------------------------------ batch: flera låtar i rad, i en egen arbetare
+  // (egen arbetare, så att den låt som är öppen kan spelas och analyseras som vanligt under tiden)
+  let arbB = null, batchPagar = false;
+  function batchEn(it, bits) {
+    return new Promise((klar) => {
+      const f = filer.get(it.id);
+      if (!f) { klar({ ok: false, fel: "The file is no longer available." }); return; }
+      if (!arbB) { arbB = new Worker("arbetare.js"); arbB.postMessage({ t: "start", wasm }); }
+      arbB.onerror = () => { arbB = null; klar({ ok: false, fel: "The background worker stopped." }); };
+      arbB.onmessage = async (ev) => {
+        const m = ev.data;
+        if (m.t === "batch1" && m.state === "run") on.batch && on.batch({ t: "batch", id: it.id, state: "run", p: m.p });
+        else if (m.t === "batch1") klar({ ok: true, m });
+        else if (m.t === "avkoda") {
+          try { const ljud = await avkoda(m.buf); arbB.postMessage({ t: "batch1", id: it.id, ljud, kedjaMods: m.batch.kedjaMods, auto: m.batch.auto, bits: m.batch.bits }, [ljud.l.buffer, ljud.r.buffer]); }
+          catch (e) { klar({ ok: false, fel: "This file type cannot be read. Use WAV or AIFF." }); }
+        } else if (m.t === "fel") klar({ ok: false, fel: m.fel });
+      };
+      arbB.postMessage({ t: "batch1", id: it.id, fil: f.fil, kedjaMods: it.mods, auto: it.auto, bits });
+    });
+  }
+  async function batch(items, bits) {
+    if (batchPagar) return;
+    batchPagar = true;
+    const ut = [], sedda = new Set();
+    const rader = ["File,LUFS in,LUFS out,True peak (dBTP),LRA (LU),Bits,Sample rate (Hz)"];
+    const tal = (v) => (v > -99 ? v.toFixed(1) : "");
+    for (const it of items) {
+      const r = await batchEn(it, bits);
+      if (!r.ok) { on.batch && on.batch({ t: "batch", id: it.id, state: "fel", fel: r.fel }); continue; }
+      const m = r.m, bas = filer.get(it.id).namn.replace(/\.[^.]+$/, "");
+      let namn = bas + "_MASTER.wav";
+      for (let k = 2; sedda.has(namn.toLowerCase()); k++) namn = bas + "_MASTER " + k + ".wav";
+      sedda.add(namn.toLowerCase());
+      ut.push({ namn, data: new Uint8Array(m.wav) });
+      rader.push(['"' + namn.replace(/"/g, '""') + '"', tal(m.lufsIn), tal(m.lufs), tal(m.tp), m.lra.toFixed(1), m.bits, m.fs].join(","));
+      on.batch && on.batch({ t: "batch", id: it.id, state: "done", namn, lufsIn: m.lufsIn, lufs: m.lufs, tp: m.tp, lra: m.lra, mods: m.auto ? m.mods : null });
+    }
+    let slut = { t: "batch", state: "klar", antal: ut.length, namn: null };
+    if (ut.length) {
+      ut.push({ namn: "BLONDA MASTER report.csv", data: new TextEncoder().encode(rader.join("\r\n") + "\r\n") });
+      const l = await spara("BLONDA_MASTER_batch.zip", zip(ut));
+      if (l.ok) slut.namn = l.namn; else slut.fel = l.fel;
+    }
+    batchPagar = false;
+    on.batch && on.batch(slut);
+  }
+
   async function fran(m) {
+    if (m.t === "auto") { if (m.state !== "run") autoPagar = false; if (nu && m.id === nu.id) on.auto && on.auto(m); return; }
     if (m.t === "avkoda") {   // inte WAV/AIFF: webbläsaren avkodar (MP3, FLAC, M4A …), då med ljudutgångens samplingsfrekvens
-      try {
-        const AC = window.AudioContext || window.webkitAudioContext;
-        const tmp = new AC();
-        const b = await tmp.decodeAudioData(m.buf);
-        tmp.close();
-        const l = new Float32Array(b.getChannelData(0)), r = new Float32Array(b.getChannelData(b.numberOfChannels > 1 ? 1 : 0));
-        arb.postMessage({ t: "fil", id: m.id, ljud: { l, r, fs: b.sampleRate, bits: 0, ch: b.numberOfChannels } }, [l.buffer, r.buffer]);
-      } catch (e) { vantar = null; on.loaded && on.loaded({ t: "loaded", id: m.id, ok: false, err: "This file type cannot be read. Use WAV or AIFF." }); }
+      try { const ljud = await avkoda(m.buf); arb.postMessage({ t: "fil", id: m.id, ljud }, [ljud.l.buffer, ljud.r.buffer]); }
+      catch (e) { vantar = null; on.loaded && on.loaded({ t: "loaded", id: m.id, ok: false, err: "This file type cannot be read. Use WAV or AIFF." }); }
     } else if (m.t === "inlast") {
       if (!vantar || vantar !== m.id) return;   // en annan låt valdes under tiden
       try { await ljudUt(m.fs); }
@@ -106,7 +158,8 @@ const Bridge = (() => {
         analysera(50);   // arbetarens analys avbröts av exporten: kör den igen
       } else on.exp && on.exp(m);
     } else if (m.t === "fel") {
-      if (m.jobb === "fil") { vantar = null; on.loaded && on.loaded({ t: "loaded", id: m.id, ok: false, err: m.fel }); }
+      if (m.jobb === "auto") { autoPagar = false; on.auto && on.auto({ t: "auto", id: m.id, state: "fel", fel: m.fel }); }
+      else if (m.jobb === "fil") { vantar = null; on.loaded && on.loaded({ t: "loaded", id: m.id, ok: false, err: m.fel }); }
       else fel(m.fel, m.id);
     }
   }
@@ -116,35 +169,43 @@ const Bridge = (() => {
   async function spara(namn, wav) {
     let dl = null;
     try { dl = window.claude && window.claude.use ? await window.claude.use("downloads") : null; } catch (e) { dl = null; }
+    const arZip = /\.zip$/.test(namn);
     if (dl) {
-      try { const z = namn.replace(/\.wav$/, ".zip"); await dl.save({ filename: z, data: new Blob([zip(namn, new Uint8Array(wav))]) }); return { ok: true, namn: z }; }
+      try { const z = namn.replace(/\.wav$/, ".zip"); await dl.save({ filename: z, data: arZip ? wav : zip([{ namn, data: new Uint8Array(wav) }]) }); return { ok: true, namn: z }; }
       catch (e) { return { ok: false, fel: e && e.code === "declined" ? "The save was declined." : "The file could not be saved here (" + ((e && e.code) || "unknown") + ")." }; }
     }
-    const url = URL.createObjectURL(new Blob([wav], { type: "audio/wav" }));
+    const url = URL.createObjectURL(arZip ? wav : new Blob([wav], { type: "audio/wav" }));
     const a = document.createElement("a"); a.href = url; a.download = namn; document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 60000);
     return { ok: true, namn };
   }
-  // zip med en enda fil, okomprimerad (WAV-filen ligger orörd i den)
-  function zip(namn, data) {
+  // zip utan komprimering (filerna ligger orörda i den). Byggs av delar, så att stora filer inte kopieras i minnet.
+  function zip(filer) {
     const tab = new Uint32Array(256);
     for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; tab[n] = c; }
-    let crc = 0xffffffff; for (let i = 0; i < data.length; i++) crc = tab[(crc ^ data[i]) & 255] ^ (crc >>> 8); crc = (crc ^ 0xffffffff) >>> 0;
-    const nb = new TextEncoder().encode(namn), ut = new Uint8Array(30 + nb.length + data.length + 46 + nb.length + 22), d = new DataView(ut.buffer);
+    const delar = [], central = [];
     let o = 0;
-    d.setUint32(o, 0x04034b50, true); d.setUint16(o + 4, 20, true); d.setUint16(o + 6, 0x0800, true); d.setUint32(o + 14, crc, true);
-    d.setUint32(o + 18, data.length, true); d.setUint32(o + 22, data.length, true); d.setUint16(o + 26, nb.length, true);
-    ut.set(nb, 30); ut.set(data, 30 + nb.length); o = 30 + nb.length + data.length;
-    const cd = o;
-    d.setUint32(o, 0x02014b50, true); d.setUint16(o + 4, 20, true); d.setUint16(o + 6, 20, true); d.setUint16(o + 8, 0x0800, true); d.setUint32(o + 16, crc, true);
-    d.setUint32(o + 20, data.length, true); d.setUint32(o + 24, data.length, true); d.setUint16(o + 28, nb.length, true); ut.set(nb, o + 46); o += 46 + nb.length;
-    d.setUint32(o, 0x06054b50, true); d.setUint16(o + 8, 1, true); d.setUint16(o + 10, 1, true); d.setUint32(o + 12, o - cd, true); d.setUint32(o + 16, cd, true);
-    return ut;
+    for (const f of filer) {
+      const data = f.data, nb = new TextEncoder().encode(f.namn);
+      let crc = 0xffffffff; for (let i = 0; i < data.length; i++) crc = tab[(crc ^ data[i]) & 255] ^ (crc >>> 8); crc = (crc ^ 0xffffffff) >>> 0;
+      const h = new Uint8Array(30 + nb.length), d = new DataView(h.buffer);
+      d.setUint32(0, 0x04034b50, true); d.setUint16(4, 20, true); d.setUint16(6, 0x0800, true); d.setUint32(14, crc, true);
+      d.setUint32(18, data.length, true); d.setUint32(22, data.length, true); d.setUint16(26, nb.length, true); h.set(nb, 30);
+      const c = new Uint8Array(46 + nb.length), e = new DataView(c.buffer);
+      e.setUint32(0, 0x02014b50, true); e.setUint16(4, 20, true); e.setUint16(6, 20, true); e.setUint16(8, 0x0800, true); e.setUint32(16, crc, true);
+      e.setUint32(20, data.length, true); e.setUint32(24, data.length, true); e.setUint16(28, nb.length, true); e.setUint32(42, o, true); c.set(nb, 46);
+      delar.push(h, data); central.push(c);
+      o += h.length + data.length;
+    }
+    let cl = 0; central.forEach((c) => (cl += c.length));
+    const slut = new Uint8Array(22), d = new DataView(slut.buffer);
+    d.setUint32(0, 0x06054b50, true); d.setUint16(8, filer.length, true); d.setUint16(10, filer.length, true); d.setUint32(12, cl, true); d.setUint32(16, o, true);
+    return new Blob([...delar, ...central, slut]);
   }
 
   function analysera(ms) {
     clearTimeout(analysT);
-    if (!nu || !kedja) return;
+    if (!nu || !kedja || autoPagar) return;   // medan AUTO räknar väntar analysen (den körs när AUTO:s kedja kommer)
     analysT = setTimeout(() => { if (nu && kedja) arb.postMessage({ t: "analys", id: nu.id, kedja }); }, ms == null ? 600 : ms);
   }
 
@@ -169,7 +230,7 @@ const Bridge = (() => {
         if (!f) { on.loaded && on.loaded({ t: "loaded", id: m.id, ok: false, err: "The file is no longer available." }); break; }
         clearTimeout(analysT);
         post({ t: "play", on: false });
-        vantar = m.id; nu = null; kedja = null;
+        vantar = m.id; nu = null; kedja = null; autoPagar = false;
         arb.postMessage({ t: "fil", id: m.id, fil: f.fil });
         break;
       }
@@ -179,6 +240,8 @@ const Bridge = (() => {
       case "on": if (kedja) kedja.slots[m.s].on = m.on; post(m); analysera(); break;
       case "play": if (ctx && ctx.state !== "running") ctx.resume(); post(m); break;
       case "seek": case "loop": case "ab": case "match": case "reset": post(m); break;
+      case "auto": if (nu) { clearTimeout(analysT); autoPagar = true; arb.postMessage({ t: "auto", id: nu.id, lufs: m.lufs, tak: m.tak }); } break;
+      case "batch": batch(m.items, m.bits); break;
       case "export": if (nu && kedja) { clearTimeout(analysT); arb.postMessage({ t: "export", id: nu.id, kedja, bits: m.bits }); } break;
       case "kurva": {
         if (!calc) break;

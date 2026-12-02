@@ -7,6 +7,12 @@ Steg ett (den här versionen) är fristående: man lägger in egna ljudfiler. Po
 Steg två blir synken: inskickade låtar och demos listas i programmet, och mastern sparas som en egen version
 bredvid originalet (originalet skrivs aldrig över), för admin och editors.
 
+## 0.7.2
+
+- **Hela låtnamnet syns:** i listan (på flera rader vid behov) och överst i fönstret för den öppna låten. Listans bredd går att dra (sparas; dubbelklick återställer).
+- **Modulnamnen i kedjan kapas inte längre** (texten krymper med rutan).
+- **Gamla sparade kedjor:** kedjor från före 0.7.2 räknas en gång som orörda, så att låtarna får den nya AUTO när de läggs till igen.
+
 ## 0.7.1
 
 - **AUTO vid inläsning hoppade över för många låtar:** alla låtar som någon gång öppnats eller gått genom BATCH räknades som "har redan en kedja". Nu skyddas bara kedjor man själv har ändrat; i listan står då YOUR OWN CHAIN IS KEPT.

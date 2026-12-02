@@ -32,7 +32,7 @@ header { display: flex; align-items: center; gap: 22px; padding: 0 20px; border-
 :root[data-tema="mork"] #tema .sol { display: none; }
 :root[data-tema="mork"] #tema .mane { display: block; }
 
-main { display: grid; grid-template-columns: 248px minmax(0, 1fr) 288px; min-height: 0; }
+main { display: grid; grid-template-columns: var(--latw, 280px) minmax(0, 1fr) 288px; min-height: 0; }
 main > section { min-height: 0; min-width: 0; }
 .rub { display: flex; align-items: center; justify-content: space-between; height: 40px; padding: 0 16px; border-bottom: 1px solid var(--line); font-weight: 500; }
 .rub .lt { color: var(--mute); font-weight: 400; }
@@ -43,11 +43,11 @@ main > section { min-height: 0; min-width: 0; }
 .kn:disabled, .rund:disabled { opacity: .35; cursor: default; }
 
 /* ---------------------------------------------------------------- låtarna */
-#lat { border-right: 1px solid var(--line); display: flex; flex-direction: column; }
+#lat { border-right: 1px solid var(--line); display: flex; flex-direction: column; position: relative; min-width: 0; }
 #lista { flex: 1; overflow-y: auto; }
 .lat { display: block; width: 100%; text-align: left; padding: 11px 16px 10px; border-bottom: 1px solid var(--line); position: relative; }
-.lat .n { letter-spacing: .06em; font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: 18px; }
-.lat .i { color: var(--mute); margin-top: 5px; font-size: 9px; letter-spacing: .14em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lat .n { letter-spacing: .04em; font-size: 11.5px; line-height: 1.4; overflow-wrap: anywhere; padding-right: 18px; }   /* hela namnet, på så många rader som behövs */
+.lat .i { color: var(--mute); margin-top: 5px; font-size: 9px; letter-spacing: .14em; line-height: 1.5; }
 .lat.on { background: var(--a); color: var(--a-ink); }
 .lat.on .i { color: var(--a-ink); opacity: .7; }
 .lat.fel .i { color: var(--ink); }
@@ -231,3 +231,14 @@ main > section { min-height: 0; min-width: 0; }
 #vdrag { position: absolute; left: 0; right: 0; bottom: -5px; height: 10px; cursor: ns-resize; z-index: 4; touch-action: none; }
 #vdrag::after { content: ""; position: absolute; left: 50%; top: 4px; width: 44px; height: 2px; margin-left: -22px; background: var(--mute); border-radius: 1px; opacity: .55; }
 #vdrag:hover::after, #vdrag.drar::after { background: var(--a); opacity: 1; height: 3px; }
+#ldrag { position: absolute; top: 0; bottom: 0; right: -5px; width: 10px; cursor: ew-resize; z-index: 4; touch-action: none; }
+#ldrag:hover::after, #ldrag.drar::after { content: ""; position: absolute; left: 4px; top: 0; bottom: 0; width: 2px; background: var(--a); }
+#titel { flex: 1 1 0; min-width: 0; font-size: 12px; letter-spacing: .06em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#titel .nu { color: var(--mute); font-size: 9px; letter-spacing: .18em; margin-right: 12px; }
+.hright { flex: none; }
+@media (max-width: 900px) { #ldrag { display: none; } }
+/* modulnamnen i kedjan ska alltid synas hela: i smala rutor blir texten mindre och tätare i stället för att kapas */
+.pl8 { container-type: inline-size; }
+@container (max-width: 96px) { .pl8 .nm { font-size: 9.5px; letter-spacing: .04em; } }
+@container (max-width: 74px) { .pl8 .nm { font-size: 9px; letter-spacing: 0; } .pl8 .vd { letter-spacing: .04em; } }
+@container (max-width: 56px) { .pl8 .nm { font-size: 8px; } .pl8 .vd { display: none; } }

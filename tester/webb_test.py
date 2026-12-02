@@ -314,6 +314,21 @@ with sync_playwright() as p:
     pg.wait_for_function("(() => { const t = __master.S.tracks.find(t => t.name === 'Oppnad.wav'); return t && t.batch && t.batch.state === 'done' && !__master.S.batchPagar; })()", timeout=60000)
     r = pg.evaluate("({egen: !!__master.S.tracks.find(t => t.name === 'Egen.wav').batch, gain: __master.S.spar.kedjor['Egen.wav|' + %d][1].p[0], txt: [...document.querySelectorAll('#lista .lat')].map(b => b.textContent).filter(x => x.startsWith('Egen')).join()})" % stl)
     krav(not r["egen"] and r["gain"] == 4 and "YOUR OWN CHAIN" in r["txt"], "tidigare öppnad låt får AUTO när den läggs till igen; en kedja man själv ändrat lämnas i fred och det står i listan")
+    # långa namn: hela namnet ska gå att läsa, i listan och för den öppna låten; listan går att dra bredare
+    LANG = "Celestial Mosaic \u2014 Take 2 \u2014 Gentle Master Fades \u2014 ab112a13.wav"
+    shutil.copy(f"{TMP}/Musik 44k.wav", f"{TMP}/{LANG}")
+    with pg.expect_file_chooser() as fc: pg.click("#add")
+    fc.value.set_files([f"{TMP}/{LANG}"]); pg.wait_for_timeout(400)
+    pg.click("#lista .lat >> nth=-1"); pg.wait_for_function("__master.S.cur && __master.S.cur.ok && __master.S.cur.name.startsWith('Celestial')", timeout=30000)
+    r = pg.evaluate("(() => { const n = [...document.querySelectorAll('#lista .lat .n')].pop(), t = document.querySelector('#titel'); return { lista: n.textContent, hel: n.scrollWidth <= n.clientWidth + 1 && n.scrollHeight <= n.clientHeight + 1, titel: t.textContent, thel: t.scrollWidth <= t.clientWidth + 1 }; })()")
+    krav(r["lista"] == LANG and r["hel"] and LANG in r["titel"] and r["thel"], "långt låtnamn syns helt i listan (flera rader) och överst för den öppna låten")
+    w0 = pg.locator("#lat").bounding_box()["width"]; d = pg.locator("#ldrag").bounding_box()
+    pg.mouse.move(d["x"] + 5, d["y"] + 300); pg.mouse.down(); pg.mouse.move(d["x"] + 125, d["y"] + 300, steps=5); pg.mouse.up(); pg.wait_for_timeout(200)
+    w1 = pg.locator("#lat").bounding_box()["width"]
+    krav(abs(w1 - w0 - 120) < 3 and pg.evaluate("__master.S.spar.latw") == round(w1), f"låtlistan går att dra bredare ({w0:.0f} -> {w1:.0f} px) och bredden sparas")
+    hela = pg.evaluate("[...document.querySelectorAll('#kedja .pl8.full .nm')].every(n => n.scrollWidth <= n.clientWidth + 1)")
+    krav(hela, "modulnamnen i kedjan syns hela även när rutorna är smala")
+    pg.wait_for_timeout(1500); pg.screenshot(path=f"{UT}/24_langa_namn.png")
     krav(not logs, "inga fel eller varningar i konsolen" + ("" if not logs else ": " + " | ".join(logs[:6])))
     b.close()
 

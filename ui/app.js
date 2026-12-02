@@ -147,7 +147,7 @@
     const l = $("#lista"); l.textContent = "";
     S.tracks.forEach((t) => {
       const b = el("button", "lat" + (t === S.cur ? " on" : "") + (t.err ? " fel" : ""));
-      b.appendChild(el("div", "n", t.name));
+      b.appendChild(el("div", "n", t.name)); b.title = t.name;
       let info = orord(t.nyckel) ? "NOT OPEN" : "NOT OPEN  \u00b7  YOUR OWN CHAIN IS KEPT";
       const bt = t.batch;
       if (bt && bt.state === "run") info = "MASTERING " + Math.round(bt.p * 100) + " %";
@@ -840,6 +840,15 @@
   function slappLoop() { if (!S.loop) return; S.loop = null; Bridge.send({ t: "loop", a: 0, b: 0 }); }
   // v\u00e5gformens h\u00f6jd: dra i kanten under den (dubbelklick = som fr\u00e5n b\u00f6rjan)
   function sattVagh(h) { const max = Math.max(160, window.innerHeight - 470); if (h == null) { document.documentElement.style.removeProperty("--vagh"); delete S.spar.vagh; return; } h = Math.round(klamp(h, 110, max)); document.documentElement.style.setProperty("--vagh", h + "px"); S.spar.vagh = h; }
+  // l\u00e5tlistans bredd: dra i kanten till h\u00f6ger om den (dubbelklick = som fr\u00e5n b\u00f6rjan)
+  function sattLatw(w) { if (w == null) { document.documentElement.style.removeProperty("--latw"); delete S.spar.latw; return; } w = Math.round(klamp(w, 200, Math.max(240, window.innerWidth - 760))); document.documentElement.style.setProperty("--latw", w + "px"); S.spar.latw = w; }
+  (function latDrag() {
+    const d = $("#ldrag"); let x0 = null, w0 = 0;
+    d.onpointerdown = (e) => { d.setPointerCapture(e.pointerId); x0 = e.clientX; w0 = $("#lat").getBoundingClientRect().width; d.classList.add("drar"); };
+    d.onpointermove = (e) => { if (x0 != null && d.hasPointerCapture(e.pointerId)) sattLatw(w0 + e.clientX - x0); };
+    d.onpointerup = () => { if (x0 == null) return; x0 = null; d.classList.remove("drar"); spara(); };
+    d.ondblclick = () => { sattLatw(null); spara(); };
+  })();
   (function vagDrag() {
     const d = $("#vdrag"); let y0 = null, h0 = 0;
     d.onpointerdown = (e) => { d.setPointerCapture(e.pointerId); y0 = e.clientY; h0 = $("#vag").getBoundingClientRect().height; d.classList.add("drar"); };
@@ -982,6 +991,8 @@
     const t = S.cur, ok = !!(t && t.ok);
     $("#vag").classList.toggle("har", ok || !!(t && t.laddar));
     $("#play").disabled = !ok; $("#exp").disabled = !ok || !!S.exporterar || !!S.autoPagar;
+    const ti = $("#titel"); ti.textContent = ""; ti.title = t ? t.name : "";
+    if (t) { ti.appendChild(el("span", "nu", "TRACK")); ti.appendChild(document.createTextNode(t.name)); }
     $("#fmt").textContent = ok ? (t.fs / 1000).toFixed(t.fs % 1000 ? 1 : 0) + " KHZ" + (t.bits ? " \u00b7 " + t.bits + (t.flyt ? " BIT FLOAT" : " BIT") : "") + (t.ch === 1 ? " \u00b7 MONO" : "") : "";
     const harRef = !!(S.ref && S.ref.state === "done"), hor = S.refHor && harRef ? 2 : S.orig ? 1 : 0;
     document.querySelectorAll("#ab button").forEach((b) => { b.classList.toggle("on", Number(b.dataset.v) === hor); if (b.dataset.v === "2") b.hidden = !harRef; });
@@ -1059,6 +1070,10 @@
     try { const s = m.store ? JSON.parse(m.store) : null; if (s && typeof s === "object") { S.spar = Object.assign(S.spar, s); if (!S.spar.kedjor || typeof S.spar.kedjor !== "object") S.spar.kedjor = {}; if (!S.spar.presets || typeof S.spar.presets !== "object") S.spar.presets = {}; } } catch (e) { /* trasig sparfil: b\u00f6rja om */ }
     S.match = S.spar.match !== false; S.bits = S.spar.bits === 16 ? 16 : 24;
     if (typeof S.spar.vagh === "number") sattVagh(S.spar.vagh);
+    if (typeof S.spar.latw === "number") sattLatw(S.spar.latw);
+    // Kedjor som sparades f\u00f6re 0.7.2 g\u00e5r inte att skilja fr\u00e5n egna (de flesta kom fr\u00e5n den gamla AUTO eller BATCH):
+    // de r\u00e4knas en g\u00e5ng som or\u00f6rda, s\u00e5 att l\u00e5tarna f\u00e5r den nya AUTO n\u00e4r de l\u00e4ggs till igen.
+    if (!S.spar.v72) { S.spar.v72 = 1; if (!S.spar.autoK) S.spar.autoK = {}; Object.keys(S.spar.kedjor).forEach((n) => { S.spar.autoK[n] = kedjeTxt(S.spar.kedjor[n]); }); }
     sattTema(S.spar.tema === "mork" || S.spar.tema === "ljus" ? S.spar.tema : window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "mork" : "ljus");
     if (!S.web) $("#tips").textContent = "DROP WAV OR AIFF FILES ON THE WINDOW";
     (document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve()).then(() => prickar($("#ver"), "MASTER " + S.version));

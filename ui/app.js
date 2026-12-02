@@ -112,8 +112,18 @@
     sparT = setTimeout(() => {
       const k = Object.keys(S.spar.kedjor);   // håll listan rimlig: de 300 senaste låtarna
       if (k.length > 300) k.slice(0, k.length - 300).forEach((n) => delete S.spar.kedjor[n]);
+      if (S.spar.autoK) Object.keys(S.spar.autoK).forEach((n) => { if (!S.spar.kedjor[n]) delete S.spar.autoK[n]; });
       Bridge.send({ t: "store", json: JSON.stringify(S.spar) });
     }, 500);
+  }
+  // Har man sj\u00e4lv r\u00f6rt l\u00e5tens kedja? Nej om ingen finns sparad, om den \u00e4r den enkla kedjan fr\u00e5n b\u00f6rjan, eller om
+  // den \u00e4r precis den AUTO senast st\u00e4llde. Bara kedjor man sj\u00e4lv har \u00e4ndrat skyddas n\u00e4r l\u00e5ten l\u00e4ggs till igen.
+  const kedjeTxt = (lista) => JSON.stringify((lista || []).map((m) => [m.typ, m.on !== false, m.pos, (m.p || []).map((v) => Math.round(v * 1000) / 1000)]));
+  function orord(nyckel) {
+    const k = S.spar.kedjor[nyckel];
+    if (!Array.isArray(k)) return true;
+    const txt = kedjeTxt(k);
+    return txt === kedjeTxt(standardKedja()) || (S.spar.autoK && S.spar.autoK[nyckel] === txt);
   }
   function sparadKedja(nyckel) { const k = S.spar.kedjor[nyckel]; return Array.isArray(k) ? modsFran(k) : null; }
   // ändringar i kedjans form (flytta, lägg till, ta bort): håll ordningen, behåll valet, skicka och rita
@@ -138,7 +148,7 @@
     S.tracks.forEach((t) => {
       const b = el("button", "lat" + (t === S.cur ? " on" : "") + (t.err ? " fel" : ""));
       b.appendChild(el("div", "n", t.name));
-      let info = "NOT LOADED";
+      let info = orord(t.nyckel) ? "NOT OPEN" : "NOT OPEN  \u00b7  YOUR OWN CHAIN IS KEPT";
       const bt = t.batch;
       if (bt && bt.state === "run") info = "MASTERING " + Math.round(bt.p * 100) + " %";
       else if (bt && bt.state === "vantar") info = "WAITING";
@@ -1060,7 +1070,7 @@
       if (S.tracks.some((t) => t.id === f.id)) return;
       const t = { id: f.id, name: f.name, nyckel: f.name + "|" + (f.size || ""), ok: false, laddar: false, err: null, mods: [] };
       S.tracks.push(t); if (!forsta) forsta = t;
-      if (!S.spar.kedjor[t.nyckel]) nya.push(t);   // l\u00e5tar som redan har en sparad kedja l\u00e4mnas i fred
+      if (orord(t.nyckel)) nya.push(t);   // bara kedjor man sj\u00e4lv har \u00e4ndrat l\u00e4mnas i fred
     });
     if (nya.length && autoIn()) forbered(nya, autoIn());
     if (forsta && (!S.cur || !S.cur.ok)) valj(forsta); else ritaAllt();
@@ -1115,6 +1125,8 @@
     t.batch = m.state === "run" ? { state: "run", p: m.p } : m;
     if (m.state === "done" && m.mods) {   // AUTO i batch: låten får den kedjan, så att den finns där när man öppnar låten
       S.spar.kedjor[t.nyckel] = modsFran(m.mods).map((x) => ({ typ: x.typ, on: x.on, pos: x.pos, p: x.p.slice() }));
+      if (!S.spar.autoK) S.spar.autoK = {};
+      S.spar.autoK[t.nyckel] = kedjeTxt(S.spar.kedjor[t.nyckel]);
       if (t === S.cur && t.ok) { S.angra = { id: t.id, mods: kopia(t.mods) }; t.mods = modsFran(m.mods); kedjaTillMotor(); }
       spara();
     }

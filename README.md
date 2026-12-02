@@ -7,6 +7,10 @@ Steg ett (den här versionen) är fristående: man lägger in egna ljudfiler. Po
 Steg två blir synken: inskickade låtar och demos listas i programmet, och mastern sparas som en egen version
 bredvid originalet (originalet skrivs aldrig över), för admin och editors.
 
+## 0.7.1
+
+- **AUTO vid inläsning hoppade över för många låtar:** alla låtar som någon gång öppnats eller gått genom BATCH räknades som "har redan en kedja". Nu skyddas bara kedjor man själv har ändrat; i listan står då YOUR OWN CHAIN IS KEPT.
+
 ## 0.7.0
 
 AUTO gör mer, och är inmätt mot riktig musik: 45 färdiga BLONDA-mastrar i 16 stilar (afro house, amapiano, baile funk, chill house, jazz, grekiskt, lofi, lounge, vaggvisor, minimal techno, relax, sömn m.fl.).

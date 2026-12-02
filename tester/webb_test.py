@@ -305,6 +305,15 @@ with sync_playwright() as p:
     pg.wait_for_function("!__master.S.batchPagar && __master.S.tracks.every(t => t.batch && t.batch.state === 'done' && t.batch.torr)", timeout=90000)
     pg.wait_for_function("__master.S.full && __master.S.full.state === 'done' && Math.abs(__master.S.full.lufs + 16) < 0.3", timeout=30000)
     krav(not ned and pg.evaluate("__master.S.tracks.length") == 3, f"BATCH förbereder alla tre mot APPLE MUSIC: den öppna låten ger {pg.evaluate('__master.S.full.lufs'):.2f} LUFS, inget exporteras")
+    # en låt som har öppnats förr (enkla kedjan sparad) eller fått AUTO förr ska få AUTO igen; en kedja man själv ändrat lämnas
+    stl = os.path.getsize(f"{TMP}/Musik 44k.wav")
+    for namn in ("Oppnad.wav", "Egen.wav"): shutil.copy(f"{TMP}/Musik 44k.wav", f"{TMP}/{namn}")
+    pg.evaluate("(n) => { const S = __master.S, std = [{typ:1,on:true,pos:0,p:__master.S.defs[1].p.map(q=>q.std)},{typ:4,on:true,pos:7,p:__master.S.defs[4].p.map(q=>q.std)}]; S.spar.kedjor['Oppnad.wav|' + n] = std; const egen = JSON.parse(JSON.stringify(std)); egen[1].p[0] = 4; S.spar.kedjor['Egen.wav|' + n] = egen; }", stl)
+    with pg.expect_file_chooser() as fc: pg.click("#add")
+    fc.value.set_files([f"{TMP}/Oppnad.wav", f"{TMP}/Egen.wav"])
+    pg.wait_for_function("(() => { const t = __master.S.tracks.find(t => t.name === 'Oppnad.wav'); return t && t.batch && t.batch.state === 'done' && !__master.S.batchPagar; })()", timeout=60000)
+    r = pg.evaluate("({egen: !!__master.S.tracks.find(t => t.name === 'Egen.wav').batch, gain: __master.S.spar.kedjor['Egen.wav|' + %d][1].p[0], txt: [...document.querySelectorAll('#lista .lat')].map(b => b.textContent).filter(x => x.startsWith('Egen')).join()})" % stl)
+    krav(not r["egen"] and r["gain"] == 4 and "YOUR OWN CHAIN" in r["txt"], "tidigare öppnad låt får AUTO när den läggs till igen; en kedja man själv ändrat lämnas i fred och det står i listan")
     krav(not logs, "inga fel eller varningar i konsolen" + ("" if not logs else ": " + " | ".join(logs[:6])))
     b.close()
 

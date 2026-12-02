@@ -14,7 +14,10 @@
 #endif
 
 #if JUCE_MAC
-bool masterSlappGenomWebbvyn(void* nativeView);   // app/mac_webbvy.mm
+// app/mac_webbvy.mm
+void masterSlappInstallera(void (*fn)(void*, const char* const*, int), void* vem);
+bool masterSlappAnmal(void* nativeView);
+int masterSlappSjalvtest();
 #endif
 
 namespace bm = blonda::master;
@@ -97,7 +100,7 @@ juce::var autoMods(const bm::Auto::Resultat& r) {
 }  // namespace
 
 // ============================================================================================ fönstrets innehåll
-class Huvud : public juce::Component, public juce::FileDragAndDropTarget, private juce::AudioIODeviceCallback, private juce::Timer {
+class Huvud : public juce::Component, public juce::FileDragAndDropTarget, private juce::AudioIODeviceCallback, private juce::Timer, private juce::ChangeListener {
 public:
     Huvud()
         : web(juce::WebBrowserComponent::Options {}
@@ -117,13 +120,23 @@ public:
         const auto fel = enheter.initialiseWithDefaultDevices(0, 2);
         if (fel.isNotEmpty()) startFel = fel;
         enheter.addAudioCallback(this);
+        const auto sparad = enhetsfil().existsAsFile() ? enhetsfil().loadFileAsString().trim() : juce::String();
+        if (sparad.isNotEmpty() && utgangar().contains(sparad)) valjUtgang(sparad, false);   // den utgång som valdes förra gången
+        enheter.addChangeListener(this);
+       #if JUCE_MAC
+        masterSlappInstallera(&Huvud::slapptPaWebbvyn, this);
+       #endif
         startTimerHz(30);
     }
     ~Huvud() override {
+       #if JUCE_MAC
+        masterSlappInstallera(nullptr, nullptr);
+       #endif
         stopTimer();
         ++omgang; stang = true;
         pool.removeAllJobs(true, 8000);
         poolB.removeAllJobs(true, 8000);
+        enheter.removeChangeListener(this);
         enheter.removeAudioCallback(this);
     }
     void resized() override { web.setBounds(getLocalBounds()); }
@@ -135,6 +148,14 @@ public:
     // ---------------------------------------------------------------- filer släppta på fönstret
     bool isInterestedInFileDrag(const juce::StringArray&) override { return true; }
     void filesDropped(const juce::StringArray& slappta, int, int) override { laggTill(slappta); }
+   #if JUCE_MAC
+    // filer som släpps på webbvyn (hela fönstret): kommer från mac_webbvy.mm, på huvudtråden
+    static void slapptPaWebbvyn(void* vem, const char* const* vagar, int antal) {
+        juce::StringArray s; for (int i = 0; i < antal; i++) s.add(juce::String::fromUTF8(vagar[i]));
+        juce::Component::SafePointer<Huvud> h(static_cast<Huvud*>(vem));
+        juce::MessageManager::callAsync([h, s] { if (h != nullptr) h->laggTill(s); });
+    }
+   #endif
 
 private:
     // ---------------------------------------------------------------- ljudet
@@ -190,7 +211,7 @@ private:
 
     void timerCallback() override {
        #if JUCE_MAC
-        if (++webbvyRakna >= 30) { webbvyRakna = 0; if (auto* p = getPeer()) masterSlappGenomWebbvyn(p->getNativeHandle()); }
+        if (!slappAnmald && ++webbvyRakna >= 30) { webbvyRakna = 0; if (auto* p = getPeer()) slappAnmald = masterSlappAnmal(p->getNativeHandle()); }
        #endif
         if (!redo) return;
         if (analysOm > 0 && !exporterar && !autoPagar && --analysOm == 0) analysera();   // medan en export eller AUTO pågår väntar analysen
@@ -228,6 +249,32 @@ private:
         return std::nullopt;
     }
 
+    // ---- ljudutgången: vilka som finns, vilken som används, och byte
+    static juce::File enhetsfil() { return sparfil().getSiblingFile("output.txt"); }
+    juce::StringArray utgangar() { if (auto* typ = enheter.getCurrentDeviceTypeObject()) { typ->scanForDevices(); return typ->getDeviceNames(false); } return {}; }
+    juce::String utgangNu() { if (auto* d = enheter.getCurrentAudioDevice()) return d->getName(); return {}; }
+    void skickaUtgangar() {
+        if (!redo) return;
+        auto o = medd("dev"); juce::Array<juce::var> v; for (const auto& n : utgangar()) v.add(n);
+        o->setProperty("lista", v); o->setProperty("nu", utgangNu()); o->setProperty("fs", enheter.getCurrentAudioDevice() ? enheter.getCurrentAudioDevice()->getCurrentSampleRate() : 0.0);
+        skicka(o.get());
+    }
+    // Byter utgång utan att ändra enhetens samplingsfrekvens: den nya enheten öppnas i den frekvens den redan går i.
+    void valjUtgang(const juce::String& namn, bool spara) {
+        auto setup = enheter.getAudioDeviceSetup();
+        if (setup.outputDeviceName == namn && enheter.getCurrentAudioDevice() != nullptr) return;
+        double fs = 0;
+        if (auto* typ = enheter.getCurrentDeviceTypeObject()) { std::unique_ptr<juce::AudioIODevice> d(typ->createDevice(namn, {})); if (d) fs = d->getCurrentSampleRate(); }
+        const auto forra = setup;
+        setup.outputDeviceName = namn; setup.inputDeviceName = {}; setup.useDefaultOutputChannels = true; setup.bufferSize = 0;
+        setup.sampleRate = fs > 0 ? fs : 0.0;
+        auto f = enheter.setAudioDeviceSetup(setup, true);
+        if (f.isNotEmpty()) { enheter.setAudioDeviceSetup(forra, true); fel("Could not open " + namn + ": " + f); }
+        else if (spara) { enhetsfil().getParentDirectory().createDirectory(); enhetsfil().replaceWithText(namn); }
+        skickaUtgangar();
+    }
+    void changeListenerCallback(juce::ChangeBroadcaster*) override { skickaUtgangar(); }   // en enhet kopplades in eller ur
+
     static juce::File sparfil() {
         return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
            #if JUCE_MAC
@@ -249,6 +296,23 @@ private:
             o->setProperty("store", f.existsAsFile() ? juce::var(f.loadFileAsString()) : juce::var());
             skicka(o.get());
             if (startFel.isNotEmpty()) fel("The audio output could not be opened: " + startFel);
+            skickaUtgangar();
+            // sidan laddades om (t.ex. Reload i webbvyns meny): den har glömt låtarna, så listan skickas igen.
+            // Gränssnittet väljer då den första och läser in den på nytt; kedjorna finns sparade per låt.
+            if (!filer.empty()) {
+                motor.spela(false);
+                std::vector<std::pair<int, std::string>> ordning;
+                for (const auto& par : filer) ordning.push_back({ juce::String(par.first).substring(1).getIntValue(), par.first });
+                std::sort(ordning.begin(), ordning.end());
+                juce::Array<juce::var> lista;
+                for (const auto& par : ordning) {
+                    const auto& f = filer[par.second];
+                    juce::DynamicObject::Ptr lo = new juce::DynamicObject();
+                    lo->setProperty("id", juce::String(par.second)); lo->setProperty("name", f.getFileName()); lo->setProperty("size", (double)f.getSize());
+                    lista.add(lo.get());
+                }
+                auto lo = medd("tracks"); lo->setProperty("list", lista); skicka(lo.get());
+            }
             if (!vidStart.isEmpty()) { laggTill(vidStart); vidStart.clear(); }
         } else if (t == "add") {
             valjare = std::make_unique<juce::FileChooser>("Add audio files", juce::File(), "*.wav;*.wave;*.aif;*.aiff;*.aifc;*.flac;*.mp3;*.m4a;*.caf");
@@ -298,6 +362,9 @@ private:
             juce::Array<juce::var> v;
             for (int i = 0; i < n; ++i) v.add(bm::Ton::kurva(fs, p, 20.0 * std::pow(1000.0, (double)i / (n - 1))));
             auto o = medd("kurva"); o->setProperty("id", m["id"]); o->setProperty("v", v); skicka(o.get());
+        } else if (t == "dev") {
+            const auto namn = m["namn"].toString();
+            if (namn.isNotEmpty()) valjUtgang(namn, true); else skickaUtgangar();
         } else if (t == "store") {
             const auto f = sparfil();
             f.getParentDirectory().createDirectory();
@@ -705,6 +772,7 @@ private:
     juce::ThreadPool pool {1};
     juce::ThreadPool poolB {1};        // batchen
     int webbvyRakna = 25;
+    bool slappAnmald = false;
     int visaPlats = -1;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(Huvud)
@@ -716,7 +784,12 @@ public:
     const juce::String getApplicationName() override { return "BLONDA MASTER"; }
     const juce::String getApplicationVersion() override { return MASTER_VERSION; }
     bool moreThanOneInstanceAllowed() override { return false; }
-    void initialise(const juce::String& rad) override { fonster = std::make_unique<Fonster>(); oppna(rad); }
+    void initialise(const juce::String& rad) override {
+       #if JUCE_MAC
+        if (rad.contains("--test-drop")) { setApplicationReturnValue(masterSlappSjalvtest()); quit(); return; }
+       #endif
+        fonster = std::make_unique<Fonster>(); oppna(rad);
+    }
     void anotherInstanceStarted(const juce::String& rad) override { oppna(rad); }
     void shutdown() override { fonster = nullptr; }
     void systemRequestedQuit() override { quit(); }

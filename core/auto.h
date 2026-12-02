@@ -1,7 +1,8 @@
 // BLONDA MASTER – AUTO: automatisk mastring mot ett mål (integrerad ljudstyrka och tak för sann topp).
 // 1. Lyssnar igenom låten: ljudstyrka, sann topp, klangbalans i fem band, och hur mycket bas som ligger i sidorna.
 // 2. Ställer en kedja: TON (försiktig klangkorrigering), TRYCK (bara om låten är mycket mer dynamisk än målet
-//    tillåter), BREDD (mono i basen, bara om det behövs) och TAK.
+//    tillåter), BREDD (mono i basen, bara om det behövs) och TAK. Sticker diskanten ut (vasst, skarpa toppar
+//    i 2–10 kHz) läggs RESONANCE in efter TON och dämpar det som sticker ut, bara när det gör det.
 // 3. Kör hela låten genom kedjan och justerar nivån tills ljudstyrkan träffar målet (högst fem varv).
 // Resultatet är en vanlig kedja: en utgångspunkt som man sedan justerar för hand.
 // Körs i steg (som Offline), så att den som anropar kan visa hur långt det har gått och avbryta.
@@ -12,11 +13,13 @@ namespace blonda { namespace master {
 
 class Auto {
 public:
-    static constexpr int kPlatser = 4;   // TON, TRYCK, BREDD, TAK i den ordningen (typ 0 = används inte)
+    static constexpr int kPlatser = 5;   // TON, LUGN, TRYCK, BREDD, TAK i den ordningen (typ 0 = används inte)
+    enum { pTon, pLugn, pTryck, pBredd, pTak };
     struct Resultat {
         double lufsIn = kTyst, tpIn = kTyst, lufsUt = kTyst, tpUt = kTyst, lraUt = 0;
+        double vasst = 0;                // hur mycket diskanten sticker ut (dB; under ca 1 = inget att göra)
         int flagga = 0;                  // 0 = målet nått, 1 = stannade före målet (annars krossas dynamiken), 2 = nivåratten i botten/toppen
-        int typ[kPlatser] = {0, 0, 0, 0};
+        int typ[kPlatser] = {0, 0, 0, 0, 0};
         double p[kPlatser][kMaxParam] = {};
     };
     Resultat res;
@@ -91,8 +94,9 @@ private:
     double bandDb(double f0, double f1) const { const double e = effekt(accM, f0, f1); return (e > 1e-30 ? 10.0 * std::log10(e) : -300.0) - 10.0 * std::log10(std::log2(f1 / f0)); }
 
     void stallKedja() {
+        static const int typer[kPlatser] = {kTon, kLugn, kTryck, kBredd, kTak};
         for (int s = 0; s < kPlatser; ++s) {
-            const int t = s + 1; const PluggDef& d = pluggDef(t);
+            const int t = typer[s]; const PluggDef& d = pluggDef(t);
             for (int i = 0; i < kMaxParam; ++i) res.p[s][i] = i < d.antal ? d.p[i].std : 0.0;
         }
         // ---- TON: klangbalansen mot en typisk färdig master (dB per oktav, relativt mellanregistret)
@@ -104,33 +108,56 @@ private:
         for (int b = 1; b <= 3; ++b) medel += d[b] / 3.0;
         // halva avvikelsen rättas, först efter 2 dB, och aldrig mer än 2,5 dB
         auto ratta = [&](int b) { const double a = d[b] - medel; if (std::abs(a) < 2.0) return 0.0; return std::min(2.5, std::max(-2.5, -0.5 * (a - (a > 0 ? 2.0 : -2.0)))); };
-        res.typ[0] = kTon;
-        double* t = res.p[0];
+        res.typ[pTon] = kTon;
+        double* t = res.p[pTon];
         t[0] = 25;                                   // low cut 25 Hz
         t[1] = 100; t[2] = ratta(0);                 // låg hylla
         t[3] = 300; t[4] = ratta(1); t[5] = 0.8;     // klocka 1: nedre mellanregistret
         t[9] = 3500; t[10] = ratta(3); t[11] = 0.8;  // klocka 3: övre mellanregistret
         t[12] = 9000; t[13] = ratta(4);              // hög hylla
-        if (mal <= -16.0) { t[10] = std::min(0.0, t[10]); t[13] = std::min(0.0, t[13]); }   // lugn/sömnmusik görs aldrig ljusare
+        if (mal < -16.0) { t[10] = std::min(0.0, t[10]); t[13] = std::min(0.0, t[13]); }   // lugn/sömnmusik görs aldrig ljusare
+        // ---- RESONANCE: tar ner det vassa. Två mått på låtens medelspektrum i 2–10 kHz:
+        //  toppar = hur mycket smala toppar står över sin omgivning (medel av det som sticker upp, dB)
+        //  overskott = hur mycket övre mellanregistret (2–6 kHz) ligger över en normal klangbalans (dB)
+        {
+            const double f0 = 2000.0, f1 = std::min(10000.0, f1max);
+            double sum = 0, storst = 0; int antal = 0;
+            auto medelDb = [&](double fa, double fb) { const int i0 = std::max(1, (int)(fa * kFft / fs)), i1 = std::max(i0, std::min(kFft / 2 - 1, (int)(fb * kFft / fs))); double e = 0; for (int i = i0; i <= i1; ++i) e += accM[(size_t)i]; e /= (i1 - i0 + 1); return e > 1e-30 ? 10.0 * std::log10(e) : -300.0; };
+            for (double f = f0; f < f1; f *= std::pow(2.0, 1.0 / 12.0)) {
+                const double smal = medelDb(f * std::pow(2.0, -1.0 / 24.0), f * std::pow(2.0, 1.0 / 24.0));
+                const double bred = medelDb(f * std::pow(2.0, -0.5), f * std::pow(2.0, 0.5));
+                const double upp = std::max(0.0, smal - bred - 1.0);   // 1 dB räknas som vanlig ojämnhet
+                sum += upp; storst = std::max(storst, upp); ++antal;
+            }
+            const double toppar = antal ? sum / antal : 0.0;
+            const double overskott = std::max(0.0, d[3] - medel - 2.0);
+            res.vasst = 4.0 * toppar + 0.25 * std::max(0.0, storst - 2.0) + overskott;   // många små toppar, en stor, eller för mycket övre mellanregister
+            if (res.vasst >= 1.0 && f1 > f0 * 1.5) {
+                res.typ[pLugn] = kLugn;
+                double* q = res.p[pLugn];
+                q[0] = std::min(60.0, 20.0 + 10.0 * res.vasst);   // djup: försiktigt, pluggen dämpar ändå bara det som sticker ut
+                q[4] = 1500; q[5] = std::min(12000.0, f1max);     // bara där det vassa sitter
+            }
+        }
         // ---- TRYCK: bara om låten är mycket mer dynamisk än målet ger plats för
         const double over = (res.tpIn - res.lufsIn) - (tak - mal);
         if (over > 3.0) {
-            res.typ[1] = kTryck;
-            double* c = res.p[1];
+            res.typ[pTryck] = kTryck;
+            double* c = res.p[pTryck];
             c[0] = std::min(0.0, std::max(-40.0, res.lufsIn + 3.0)); c[1] = std::min(2.5, 1.4 + 0.12 * (over - 3.0));
             c[2] = 30; c[3] = 200; c[4] = 8; c[5] = 0; c[6] = 100; c[7] = 80;
         }
         // ---- BREDD: mono i basen om sidorna har mycket bas (ger problem på vinyl, klubb och små högtalare)
         const double em = effekt(accM, 30, 120), es = effekt(accS, 30, 120);
-        if (em > 1e-30 && es > em * 0.063) { res.typ[2] = kBredd; res.p[2][0] = 100; res.p[2][1] = 110; }   // sidan över -12 dB mot mitten
+        if (em > 1e-30 && es > em * 0.063) { res.typ[pBredd] = kBredd; res.p[pBredd][0] = 100; res.p[pBredd][1] = 110; }   // sidan över -12 dB mot mitten
         // ---- TAK och nivån
-        res.typ[3] = kTak;
-        res.p[3][1] = tak; res.p[3][2] = 100;
+        res.typ[pTak] = kTak;
+        res.p[pTak][1] = tak; res.p[pTak][2] = 100;
         niva = std::min(18.0, std::max(-12.0, mal - res.lufsIn));
         skrivNiva();
     }
     // nivån: uppåt med TAK:s förstärkning, nedåt med TON:s utnivå
-    void skrivNiva() { res.p[3][0] = std::max(0.0, niva); res.p[0][14] = std::min(0.0, niva); }
+    void skrivNiva() { res.p[pTak][0] = std::max(0.0, niva); res.p[pTon][14] = std::min(0.0, niva); }
 
     void nyttVarv() {
         ++varv; fas = kVarv;

@@ -327,7 +327,7 @@
     { namn: "PUNCH", vad: "SOFT CLIPPER SHAVES THE PEAKS FIRST", mods: [[1, { 0: 28 }], [5, { 0: 3, 1: -0.5, 2: 50 }], [4, { 0: 3, 2: 80 }]] },
   ];
   const MAL = [   // AUTO:s mål; taket är -1 dBTP för alla
-    { namn: "STREAMING", lufs: -14 }, { namn: "LOUD", lufs: -11 }, { namn: "CLUB", lufs: -9 }, { namn: "SLEEP", lufs: -18 },
+    { namn: "SPOTIFY", lufs: -14 }, { namn: "APPLE MUSIC", lufs: -16 }, { namn: "YOUTUBE", lufs: -14 }, { namn: "LOUD", lufs: -11 }, { namn: "CLUB", lufs: -9 }, { namn: "SLEEP", lufs: -18 },
   ];
   const TAK_DB = -1;
   const fabrikMods = (f) => laggUt(f.mods.map(([typ, andr], i) => { const m = nyPlugg(typ, i); Object.keys(andr).forEach((k) => (m.p[Number(k)] = klamp(andr[k], def(typ).p[Number(k)].min, def(typ).p[Number(k)].max))); return m; }));
@@ -387,7 +387,7 @@
     const n = S.tracks.filter((t) => !t.err).length;
     const rader = [{ rubrik: "MASTER AND EXPORT ALL " + n + " TRACKS  \u00b7  " + S.bits + " BIT" }];
     rader.push({ t: "EACH TRACK'S OWN CHAIN", s: "AS SAVED PER TRACK", f: () => start({}) });
-    rader.push({ rubrik: "AUTO MASTER TO" });
+    rader.push({ rubrik: "ANALYZE EACH TRACK AND AUTO MASTER TO" });
     MAL.forEach((m) => rader.push({ t: m.namn, s: m.lufs + " LUFS  \u00b7  " + TAK_DB + " dBTP", f: () => start({ auto: { lufs: m.lufs, tak: TAK_DB } }) }));
     rader.push({ rubrik: "SAME PRESET ON ALL" });
     FABRIK.forEach((f) => rader.push({ t: f.namn, s: f.vad, f: () => start({ mods: () => fabrikMods(f) }) }));
@@ -417,6 +417,14 @@
     t.mods.forEach((m) => { if (!GRTYP.has(m.typ)) return; const h = hist[m.plats] || (hist[m.plats] = { v: new Float32Array(HN), i: 0 }); h.v[h.i] = S.m.v[MV.GR + m.plats]; h.i = (h.i + 1) % HN; });
   }
 
+  // en av/p\u00e5-knapp d\u00e4r en ratt inte passar (DELTA)
+  function vaxel(hamta, satt, namn, vad) {
+    const r = el("div", "rvaxel"), b = el("button", "kn"), n = el("div", "rn", "OFF");
+    b.textContent = namn; b.title = vad;
+    r.rita = () => { const pa = hamta() > 0.5; b.classList.toggle("on", pa); b.setAttribute("aria-pressed", pa); n.textContent = pa ? "ON" : "OFF"; };
+    b.onclick = () => { satt(hamta() > 0.5 ? 0 : 1); r.rita(); };
+    r.appendChild(b); r.appendChild(n); r.rita(); return r;
+  }
   let panel = null;   // { m, rattar, bild, grm, kurva, drag }
   function ritaPanel() {
     const p = $("#panel"); p.textContent = ""; panel = null;
@@ -444,7 +452,7 @@
     (GRUPP[d.id] || [[d.namn, d.p.map((q) => q.namn)]]).forEach(([rubrik, namn]) => {
       const grp = el("div", "grp"), gk = el("div", "gk"); grp.style.flexGrow = namn.length;
       grp.appendChild(el("div", "gl", rubrik));
-      namn.forEach((kort) => { const k = i++, q = d.p[k]; if (!q) return; const r = ratt(q, () => m.p[k], (v) => andra(k, v), kort); panel.rattar.push(r); gk.appendChild(r); });
+      namn.forEach((kort) => { const k = i++, q = d.p[k]; if (!q) return; const r = q.id === "delta" ? vaxel(() => m.p[k], (v) => andra(k, v), kort, "LISTEN TO WHAT IS REMOVED") : ratt(q, () => m.p[k], (v) => andra(k, v), kort); panel.rattar.push(r); gk.appendChild(r); });
       grp.appendChild(gk); rl.appendChild(grp);
     });
     rl.classList.toggle("fa", d.p.length <= 4);
@@ -762,7 +770,8 @@
     if (V.zoom > 1 && S.m && S.m.v[MV.SPELAR] && !V.drar && (pos < v0 || pos > v0 + vb)) { V.x0 = pos - vb * 0.1; [v0, vb] = vagVy(); }
     const X = (andel) => ((andel - v0) / vb) * w;
     const ink = farg("--ink"), bg = farg("--bg"), mute = farg("--mute"), a = farg("--a"), line = farg("--line");
-    const fM = ink, fO = blanda(bg, ink, 0.34), fMs = blanda(bg, ink, 0.55), fOs = blanda(bg, ink, 0.2);   // spelat och ospelat
+    // tre toner: det b\u00e5da har gemensamt, det mastern har ut\u00f6ver originalet, och det originalet hade som mastern tagit bort
+    const fK = blanda(bg, ink, 0.45), fM = ink, fO = blanda(bg, ink, 0.2);
     // nivålinjer
     g.lineWidth = 1; g.font = TYP8; g.textBaseline = "middle";
     const niva = (db, f, txt) => { const y = Math.pow(10, db / 20) * amp; if (y > h / 2 - 2) return; g.strokeStyle = f; g.setLineDash([5, 4]); [mid - y, mid + y].forEach((yy) => { g.beginPath(); g.moveTo(0, Math.round(yy) + 0.5); g.lineTo(w, Math.round(yy) + 0.5); g.stroke(); }); g.setLineDash([]); if (txt) { g.fillStyle = f === a ? ink : mute; g.textAlign = "right"; g.fillText(txt, w - 6, mid - y - 7); g.textAlign = "left"; } };
@@ -772,15 +781,17 @@
     // vågorna
     const px = X(pos);
     const kol = (pk, i, j) => { let mn = 1, mx = -1; for (let k = i; k < j; k++) { if (pk[2 * k] < mn) mn = pk[2 * k]; if (pk[2 * k + 1] > mx) mx = pk[2 * k + 1]; } return [mid - klamp(mx * amp, -mid, mid), mid - klamp(mn * amp, -mid, mid)]; };
-    for (let x = 0; x < w; x++) {
+    const bit = (f, y1, y2) => { if (y2 > y1) { g.fillStyle = f; g.fillRect(x, y1, 1, y2 - y1); } };
+    let x = 0;
+    for (x = 0; x < w; x++) {
       const i = klamp(Math.floor((v0 + (x / w) * vb) * n), 0, n - 1), j = klamp(Math.floor((v0 + ((x + 1) / w) * vb) * n), i + 1, n);
-      const spelat = x < px;
       const [o1, o2] = kol(t.peaks, i, j);
-      const ritaO = () => { g.fillStyle = spelat ? fO : fOs; g.fillRect(x, o1, 1, Math.max(1, o2 - o1)); };
-      if (!mp) { g.fillStyle = spelat ? fM : fMs; g.fillRect(x, o1, 1, Math.max(1, o2 - o1)); continue; }
+      if (!mp) { bit(fK, o1, Math.max(o1 + 1, o2)); continue; }
       const [m1, m2] = kol(mp, i, j);
-      const ritaM = () => { g.fillStyle = spelat ? fM : fMs; g.fillRect(x, m1, 1, Math.max(1, m2 - m1)); };
-      if (m2 - m1 > o2 - o1 + 0.5) { ritaM(); ritaO(); } else { ritaO(); ritaM(); }   // den större bakom
+      const k1 = Math.max(o1, m1), k2 = Math.max(k1 + 1, Math.min(o2, m2));
+      bit(m1 < o1 ? fM : fO, Math.min(o1, m1), k1);   // \u00f6ver k\u00e4rnan
+      bit(fK, k1, k2);
+      bit(m2 > o2 ? fM : fO, k2, Math.max(o2, m2));   // under k\u00e4rnan
     }
     if (lim) niva(lim.p[1], a, "CEILING " + lim.p[1].toFixed(1) + " dB");
     if (S.loop) { const l0 = X(S.loop[0] / t.n), l1 = X(S.loop[1] / t.n); g.fillStyle = a; g.globalAlpha = 0.22; g.fillRect(l0, 0, l1 - l0, h); g.globalAlpha = 1; g.fillStyle = a; g.fillRect(l0, 0, 1, h); g.fillRect(l1 - 1, 0, 1, h); }
@@ -788,15 +799,24 @@
     // förklaring uppe till vänster: den man hör är understruken
     const hor = S.refHor && S.ref && S.ref.state === "done" ? 2 : S.orig ? 1 : 0;
     g.font = TYP8; g.textBaseline = "middle";
-    let x = 10;
+    x = 10;
     const rad = (f, txt, aktiv) => { g.fillStyle = f; g.fillRect(x, 8, 8, 8); g.strokeStyle = mute; g.lineWidth = 0.5; g.strokeRect(x + 0.25, 8.25, 7.5, 7.5); g.fillStyle = aktiv ? ink : mute; g.fillText(txt, x + 13, 12.5); const tw = g.measureText(txt).width; if (aktiv) g.fillRect(x + 13, 18, tw, 1); x += 13 + tw + 16; };
-    if (mp) { rad(fM, "MASTER", hor === 0); rad(fO, "ORIGINAL", hor === 1); } else rad(fM, S.full && S.full.state === "run" ? "ORIGINAL  \u00b7  RENDERING THE MASTER \u2026" : "ORIGINAL", true);
+    if (mp) { rad(fM, "MASTER", hor === 0); rad(fO, "ORIGINAL", hor === 1); rad(fK, "BOTH", false); } else rad(fK, S.full && S.full.state === "run" ? "ORIGINAL  \u00b7  RENDERING THE MASTER \u2026" : "ORIGINAL", true);
     // tid i hörnet när man har zoomat in
     if (V.zoom > 1) { g.fillStyle = mute; g.textAlign = "left"; g.fillText(tidTxt((v0 * t.n) / t.fs) + " \u2013 " + tidTxt(((v0 + vb) * t.n) / t.fs), 10, h - 10); }
     // en smal översikt längst ner som visar var i låten vyn ligger
     if (V.zoom > 1) { g.fillStyle = line; g.fillRect(0, h - 3, w, 3); g.fillStyle = ink; g.fillRect(v0 * w, h - 3, Math.max(4, vb * w), 3); }
   }
   function slappLoop() { if (!S.loop) return; S.loop = null; Bridge.send({ t: "loop", a: 0, b: 0 }); }
+  // v\u00e5gformens h\u00f6jd: dra i kanten under den (dubbelklick = som fr\u00e5n b\u00f6rjan)
+  function sattVagh(h) { const max = Math.max(160, window.innerHeight - 470); if (h == null) { document.documentElement.style.removeProperty("--vagh"); delete S.spar.vagh; return; } h = Math.round(klamp(h, 110, max)); document.documentElement.style.setProperty("--vagh", h + "px"); S.spar.vagh = h; }
+  (function vagDrag() {
+    const d = $("#vdrag"); let y0 = null, h0 = 0;
+    d.onpointerdown = (e) => { d.setPointerCapture(e.pointerId); y0 = e.clientY; h0 = $("#vag").getBoundingClientRect().height; d.classList.add("drar"); };
+    d.onpointermove = (e) => { if (y0 != null && d.hasPointerCapture(e.pointerId)) sattVagh(h0 + e.clientY - y0); };
+    d.onpointerup = () => { if (y0 == null) return; y0 = null; d.classList.remove("drar"); spara(); };
+    d.ondblclick = () => { sattVagh(null); spara(); };
+  })();
   (function vagMus() {
     const c = $("#vag canvas"); let x0 = null, drog = false;
     const andel = (cx) => { const r = c.getBoundingClientRect(), [v0, vb] = vagVy(); return klamp(v0 + ((cx - r.left) / r.width) * vb, 0, 1); };
@@ -983,8 +1003,11 @@
   $("#exp").onclick = () => { if (!S.cur || !S.cur.ok || S.exporterar) return; S.exporterar = true; S.expP = 0; Bridge.send({ t: "export", bits: S.bits }); ritaAllt(); };
   function sattTema(t) { document.documentElement.dataset.tema = t; S.spar.tema = t; prickar($("#ver"), "MASTER " + S.version); }
   $("#tema").onclick = () => { sattTema(document.documentElement.dataset.tema === "mork" ? "ljus" : "mork"); spara(); };
+  // webbl\u00e4sarens egen h\u00f6gerklicksmeny (Reload, Back ...) h\u00f6r inte hemma i ett ljudprogram
+  document.addEventListener("contextmenu", (e) => { if (!e.target.closest("input, textarea")) e.preventDefault(); });
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && S.loop) { slappLoop(); return; }
+    if (e.ctrlKey && e.altKey && e.shiftKey && e.code === "KeyR") { location.reload(); return; }   // f\u00f6r testerna: sidan laddas om, appen ska klara det
     if (e.target.closest("input, textarea")) return;
     if (e.code === "Space") { e.preventDefault(); spela(); }
     else if (e.key === "b" || e.key === "B") sattHor(S.refHor ? 0 : S.orig ? 0 : 1);
@@ -1005,6 +1028,7 @@
     S.version = m.version || ""; S.defs = m.defs; S.web = !!m.web;
     try { const s = m.store ? JSON.parse(m.store) : null; if (s && typeof s === "object") { S.spar = Object.assign(S.spar, s); if (!S.spar.kedjor || typeof S.spar.kedjor !== "object") S.spar.kedjor = {}; if (!S.spar.presets || typeof S.spar.presets !== "object") S.spar.presets = {}; } } catch (e) { /* trasig sparfil: b\u00f6rja om */ }
     S.match = S.spar.match !== false; S.bits = S.spar.bits === 16 ? 16 : 24;
+    if (typeof S.spar.vagh === "number") sattVagh(S.spar.vagh);
     sattTema(S.spar.tema === "mork" || S.spar.tema === "ljus" ? S.spar.tema : window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "mork" : "ljus");
     if (!S.web) $("#tips").textContent = "DROP WAV OR AIFF FILES ON THE WINDOW";
     (document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve()).then(() => prickar($("#ver"), "MASTER " + S.version));
@@ -1051,7 +1075,7 @@
     S.autoPagar = false;
     if (m.state === "done" && S.cur && S.cur.ok && m.id === S.cur.id) {
       bytKedja(modsFran(m.mods));
-      toast("AUTO  \u00b7  " + lu(m.lufsIn) + " \u2192 " + lu(m.lufs, "LUFS") + "  \u00b7  " + lu(m.tp, "dBTP") + flaggTxt(m.flagga) + "  \u00b7  UNDO takes the old chain back", 10000);
+      toast("AUTO  \u00b7  " + lu(m.lufsIn) + " \u2192 " + lu(m.lufs, "LUFS") + "  \u00b7  " + lu(m.tp, "dBTP") + ((m.mods || []).some((x) => x.typ === 8) ? "  \u00b7  HARSHNESS TAMED" : "") + flaggTxt(m.flagga) + "  \u00b7  UNDO takes the old chain back", 10000);
     } else { if (m.state === "fel") toast("AUTO failed: " + (m.fel || "")); ritaAllt(); }
   };
   Bridge.on.batch = (m) => {
@@ -1074,6 +1098,13 @@
     ritaAllt();
   };
   Bridge.on.kurva = (m) => { if (panel && m.id === kurvaNr) panel.kurva = m.v; };
+  // ljudutg\u00e5ngen (bara i appen; p\u00e5 webben styr webbl\u00e4saren och systemet)
+  Bridge.on.dev = (m) => {
+    S.dev = m; const b = $("#utg"); b.hidden = !(m.lista && m.lista.length);
+    b.textContent = "OUT  \u00b7  " + (m.nu || "NONE").toUpperCase();
+    b.title = "Audio output" + (m.fs ? "  \u00b7  " + (m.fs / 1000).toFixed(1) + " kHz" : "");
+  };
+  $("#utg").onclick = () => { if (!S.dev) return; oppnaMeny($("#utg"), [{ rubrik: "AUDIO OUTPUT" }].concat(S.dev.lista.map((n) => ({ t: n.toUpperCase(), s: n === S.dev.nu ? "IN USE" : "", f: () => Bridge.send({ t: "dev", namn: n }) })))); };
   Bridge.on.fel = (m) => { S.exporterar = false; toast(m.fel || "Something went wrong."); ritaAllt(); };
 
   // fel i gränssnittet ska synas, inte försvinna tyst

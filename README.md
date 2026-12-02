@@ -7,6 +7,15 @@ Steg ett (den här versionen) är fristående: man lägger in egna ljudfiler. Po
 Steg två blir synken: inskickade låtar och demos listas i programmet, och mastern sparas som en egen version
 bredvid originalet (originalet skrivs aldrig över), för admin och editors.
 
+## 0.6.0
+
+- **Släpp låtar på Mac-appen:** omgjort i grunden. Webbvyn (hela fönstret) lämnar nu själv över släppta filer till appen. Testas i varje Mac-bygge med ett låtsat släpp mot en riktig webbvy.
+- **Välj ljudkort (appen):** knappen OUT uppe till höger listar utgångarna. Valet sparas. Enheten öppnas i den frekvens den redan går i; appen ställer aldrig om ljudkortet. På webben väljer webbläsaren och systemet.
+- **DELTA är en knapp** (av/på) i RESONANCE.
+- **Vågformen:** dra i kanten under den för att göra den högre (sparas; dubbelklick återställer). Tre toner utan ränder: det master och original har gemensamt, det mastern lagt till, och det mastern tagit bort.
+- **AUTO tar bort det vassa själv:** mäter smala toppar och överskott i 2–10 kHz och lägger in RESONANCE när det behövs (djup 20–60 %). Gäller även BATCH.
+- **Mål per tjänst:** SPOTIFY (-14 LUFS), APPLE MUSIC (-16), YOUTUBE (-14), plus LOUD, CLUB och SLEEP. Tak -1 dBTP.
+
 ## 0.5.1
 
 - **Ta bort slingan enkelt:** knappen CLEAR LOOP syns på vågformen när en slinga finns. Esc, klick utanför slingan eller dubbelklick tar också bort den.

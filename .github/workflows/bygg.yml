@@ -79,6 +79,10 @@ jobs:
           lipo -info "build/BlondaMaster_artefacts/Release/BLONDA MASTER.app/Contents/MacOS/BLONDA MASTER"
       - name: Signera (ad hoc)
         run: codesign --force --deep -s - "build/BlondaMaster_artefacts/Release/BLONDA MASTER.app"
+      - name: Testa att släppta filer når appen
+        run: |
+          "build/BlondaMaster_artefacts/Release/BLONDA MASTER.app/Contents/MacOS/BLONDA MASTER" --test-drop | tee slapp.txt
+          grep -q "^OK " slapp.txt
       - name: Starta appen och ta en skärmdump
         continue-on-error: true
         run: |

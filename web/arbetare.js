@@ -161,9 +161,9 @@ async function auto(lufs, tak, min, framsteg) {
     const p = e.mm_auto_steg(bit), nu = performance.now();
     if (nu - senast > 40) { senast = nu; framsteg(p); await vila(); if (min !== omgang) return null; }
   }
-  const r = new Float64Array(e.memory.buffer, e.mm_auto_res(), 6 + 4 * 17);
+  const r = new Float64Array(e.memory.buffer, e.mm_auto_res(), 6 + 5 * 17);
   const mods = [];
-  for (let s = 0; s < 4; s++) { const o = 6 + s * 17; if (r[o]) mods.push({ typ: r[o], on: true, p: Array.from(r.subarray(o + 1, o + 17)) }); }
+  for (let s = 0; s < 5; s++) { const o = 6 + s * 17; if (r[o]) mods.push({ typ: r[o], on: true, p: Array.from(r.subarray(o + 1, o + 17)) }); }
   return { mods, lufsIn: r[0], tpIn: r[1], lufs: r[2], tp: r[3], lra: r[4], flagga: r[5] };
 }
 // en lista pluggar (i ordning) som kedja för kärnan; rattarna kortas till det pluggen har

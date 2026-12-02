@@ -316,11 +316,34 @@ int main() {
             std::vector<float> ul(N), ur(N);
             o.start(a.data(), b.data(), (long long)N, ul.data(), ur.data()); while (!o.klar()) o.steg(65536);
             const double lufs = o.m.mat.ls.integrerad(), tp = std::max(sannTopp(ul), sannTopp(ur));
-            krav(r.flagga == 0 && nara(lufs, malet, 0.2) && nara(lufs, r.lufsUt, 0.01) && tp <= taket + 0.02 && !bakat && r.typ[0] == kTon && r.typ[3] == kTak,
+            krav(r.flagga == 0 && nara(lufs, malet, 0.2) && nara(lufs, r.lufsUt, 0.01) && tp <= taket + 0.02 && !bakat && r.typ[Auto::pTon] == kTon && r.typ[Auto::pTak] == kTak,
                  "AUTO mot %.0f LUFS: från %.1f till %.2f LUFS, sann topp %.2f dBTP (tak %.1f), TAK +%.1f dB, TON ut %.1f dB, TRYCK %s",
-                 malet, r.lufsIn, lufs, tp, taket, r.p[3][0], r.p[0][14], r.typ[1] ? "med" : "utan");
+                 malet, r.lufsIn, lufs, tp, taket, r.p[Auto::pTak][0], r.p[0][14], r.typ[Auto::pTryck] ? "med" : "utan");
             krav(std::abs(r.p[0][2]) <= 2.5 && std::abs(r.p[0][4]) <= 2.5 && std::abs(r.p[0][10]) <= 2.5 && std::abs(r.p[0][13]) <= 2.5 && (malet > -16 || (r.p[0][10] <= 0 && r.p[0][13] <= 0)),
                  "AUTO: klangen rättas försiktigt (låg %.1f, 300 Hz %.1f, 3,5 kHz %.1f, hög %.1f dB)", r.p[0][2], r.p[0][4], r.p[0][10], r.p[0][13]);
+        }
+        krav(true, "AUTO: musiklik signal utan vassa toppar: vasst %.2f", [&] { Auto au; au.start(a.data(), b.data(), (long long)N, fs, -14, -1); while (!au.klar()) au.steg(48000); return au.res.vasst; }());
+        {   // vasst: samma signal med en smal resonans vid 3,2 kHz ska få RESONANCE, och resonansen ska sjunka i mastern
+            std::vector<float> ha(N), hb(N); Biquad rs[2]; const Koeff kr = klocka(fs, 3200, 14.0, 12.0);
+            for (size_t i = 0; i < N; ++i) { ha[i] = (float)(0.6 * rs[0].tick(kr, a[i])); hb[i] = (float)(0.6 * rs[1].tick(kr, b[i])); }
+            Auto ren, vass; ren.start(a.data(), b.data(), (long long)N, fs, -14, -1); while (!ren.klar()) ren.steg(48000);
+            vass.start(ha.data(), hb.data(), (long long)N, fs, -14, -1); while (!vass.klar()) vass.steg(48000);
+            // resonansens nivå mot omgivningen, före och efter (med och utan RESONANCE i kedjan)
+            auto topp = [&](bool medLugn) {
+                Offline o; o.m.forbered(fs); const auto& r = vass.res;
+                for (int s = 0; s < Auto::kPlatser; ++s) { const int t = (s == Auto::pLugn && !medLugn) ? 0 : r.typ[s]; o.m.sattPlugg(s, t); if (t) for (int q = 0; q < kMaxParam; ++q) o.m.sattParam(s, q, r.p[s][q]); }
+                std::vector<float> ul(N), ur(N); o.sattSnitt(true);
+                o.start(ha.data(), hb.data(), (long long)N, ul.data(), ur.data()); while (!o.klar()) o.steg(65536);
+                // effekt i en smal remsa kring 3,2 kHz mot en oktav runt om (Goertzel-fritt: filtrera)
+                Biquad n1, n2; const Koeff ks = klocka(fs, 3200, 24.0, 20.0); double es = 0, eb = 0;
+                Biquad h1, l1; const Koeff kh = hogpass(fs, 2200, 0.707), kl = lagpass(fs, 4500, 0.707);
+                for (size_t i = (size_t)fs; i < N; ++i) { const double x = ul[i]; const double sm = n1.tick(ks, x) - x; const double br = l1.tick(kl, h1.tick(kh, x)); es += sm * sm; eb += br * br; }
+                (void)n2; return 10.0 * std::log10(es / std::max(1e-30, eb));
+            };
+            const double utan = topp(false), med = topp(true);
+            krav(ren.res.typ[Auto::pLugn] == 0 && vass.res.typ[Auto::pLugn] == kLugn && vass.res.vasst > ren.res.vasst + 1.0 && med < utan - 1.5 && nara(vass.res.lufsUt, -14, 0.2),
+                 "AUTO: vasst mäts (ren %.2f, med resonans %.2f) och RESONANCE läggs in (djup %.0f %%): toppen vid 3,2 kHz %.1f dB lägre, ljudstyrkan %.2f LUFS",
+                 ren.res.vasst, vass.res.vasst, vass.res.p[Auto::pLugn][0], utan - med, vass.res.lufsUt);
         }
         {   // tyst fil: inget att göra, ingen krasch
             std::vector<float> z(48000, 0.0f);

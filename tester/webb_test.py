@@ -194,7 +194,7 @@ with sync_playwright() as p:
     # AUTO mot -14
     pg.click("#angra"); pg.wait_for_timeout(200)
     pg.click("#auto"); pg.wait_for_timeout(200); pg.screenshot(path=f"{UT}/09_automeny.png")
-    pg.click("#meny button:has-text('STREAMING')")
+    pg.click("#meny button:has-text('SPOTIFY')")
     pg.wait_for_function("!__master.S.autoPagar", timeout=60000)
     pg.wait_for_function("__master.S.full && __master.S.full.state === 'done' && Math.abs(__master.S.full.lufs + 14) < 0.3", timeout=30000)
     f = pg.evaluate("__master.S.full")
@@ -272,6 +272,17 @@ with sync_playwright() as p:
     ok3 = slinga(); pg.mouse.click(vb["x"] + vb["width"] * 0.45, vy); pg.wait_for_timeout(150); inne = pg.evaluate("!!__master.S.loop")
     pg.mouse.click(vb["x"] + vb["width"] * 0.85, vy); pg.wait_for_timeout(150)
     krav(ok3 and inne and pg.evaluate("!__master.S.loop"), "slinga: klick inuti behåller den, klick utanför tar bort den")
+    # vågformens höjd: dra i kanten under den
+    h0 = pg.locator("#vag").bounding_box()["height"]; d = pg.locator("#vdrag").bounding_box()
+    pg.mouse.move(d["x"] + d["width"] / 2, d["y"] + 5); pg.mouse.down(); pg.mouse.move(d["x"] + d["width"] / 2, d["y"] + 125, steps=5); pg.mouse.up(); pg.wait_for_timeout(200)
+    h1 = pg.locator("#vag").bounding_box()["height"]
+    krav(abs(h1 - h0 - 120) < 3 and pg.evaluate("__master.S.spar.vagh") == round(h1), f"vågformen går att dra större ({h0:.0f} -> {h1:.0f} px) och höjden sparas")
+    pg.screenshot(path=f"{UT}/20_hog_vag.png")
+    # DELTA är en knapp
+    pg.click("#kedja .pl8.ny >> nth=0"); pg.click("#meny button:has-text('RESONANCE')"); pg.wait_for_timeout(300)
+    kn = pg.locator(".rvaxel .kn"); fore = pg.evaluate("__master.S.cur.mods.find(m => m.typ === 8).p[7]"); kn.click(); pg.wait_for_timeout(100)
+    krav(fore == 0 and pg.evaluate("__master.S.cur.mods.find(m => m.typ === 8).p[7]") == 1 and "on" in kn.get_attribute("class"), "DELTA är en av/på-knapp")
+    kn.click(); pg.screenshot(path=f"{UT}/21_delta.png")
     krav(not logs, "inga fel eller varningar i konsolen" + ("" if not logs else ": " + " | ".join(logs[:6])))
     b.close()
 

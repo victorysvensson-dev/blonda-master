@@ -32,7 +32,7 @@ header { display: flex; align-items: center; gap: 22px; padding: 0 20px; border-
 :root[data-tema="mork"] #tema .sol { display: none; }
 :root[data-tema="mork"] #tema .mane { display: block; }
 
-main { display: grid; grid-template-columns: 232px minmax(0, 1fr) 288px; min-height: 0; }
+main { display: grid; grid-template-columns: 248px minmax(0, 1fr) 288px; min-height: 0; }
 main > section { min-height: 0; min-width: 0; }
 .rub { display: flex; align-items: center; justify-content: space-between; height: 40px; padding: 0 16px; border-bottom: 1px solid var(--line); font-weight: 500; }
 .rub .lt { color: var(--mute); font-weight: 400; }
@@ -176,7 +176,10 @@ main > section { min-height: 0; min-width: 0; }
 #meny .inm button { width: auto; border-bottom: 0; border-left: 1px solid var(--line); font-size: 9.5px; }
 #meny { max-height: 80vh; overflow-y: auto; }
 #lat .rub { gap: 8px; }
-.kn[hidden] { display: none; }
+.kn[hidden], .seg button[hidden], .rad[hidden] { display: none; }
+.kn.bara { padding: 0 7px; }
+#lat .rub { padding: 0 12px 0 16px; }
+#ab button.on[data-v="2"] { background: var(--a); color: var(--a-ink); }
 #meny button span { display: block; color: var(--mute); font-size: 8px; letter-spacing: .16em; margin-top: 4px; font-weight: 400; }
 #meny button:hover { background: var(--a); color: var(--a-ink); }
 #meny button:hover span { color: var(--a-ink); }

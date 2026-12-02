@@ -7,6 +7,24 @@ Steg ett (den här versionen) är fristående: man lägger in egna ljudfiler. Po
 Steg två blir synken: inskickade låtar och demos listas i programmet, och mastern sparas som en egen version
 bredvid originalet (originalet skrivs aldrig över), för admin och editors.
 
+## 0.4.0
+
+- Tre nya pluggar (nu tio):
+  - **LUGN** – resonansdämpare i stil med soothe: hittar själv de frekvenser som sticker ut ur klangen (resonanser,
+    vasshet) och dämpar just dem, bara medan de sticker ut. DEPTH (hur mycket), SHARPNESS (breda eller smala
+    ingrepp), SELECTIVITY (hur mycket något måste sticka ut), SPEED, FROM–TO (frekvensområdet), MIX och DELTA
+    (lyssna på det som tas bort). Bilden visar låtens spektrum och, ovanifrån i gult, vad som dämpas just nu.
+    DEPTH står på noll från början; då är ljudet exakt orört. Fördröjning 2048 sampel (kompenserad).
+  - **DYN** – dynamisk EQ: tre klockor som sänker (RANGE under noll) eller höjer (över noll) först när nivån i det
+    bandet går över tröskeln. Bilden visar kurvan som den rör sig med musiken.
+  - **ESS** – de-esser: en hög hylla som sänks när diskanten över FREQ blir för stark, högst RANGE dB.
+- **Referenslåt (REF):** välj en färdig låt i listan att jämföra med. Knappen REFERENCE (eller tangenten R) spelar
+  den från samma ställe som låten, med MATCH på samma ljudstyrka som det man annars hör. Spektrumet visar då två
+  linjer: hela masterns genomsnitt och referensens (flyttad till samma nivå, så att det är formen som jämförs).
+  Har referensen en annan samplingsfrekvens samplas den om, bara för lyssning och jämförelse.
+- Nytt preset: SMOOTH (LUGN på 40 %).
+- Knappen ADD är nu ett plus, så att BATCH och REF får plats.
+
 ## 0.3.0
 
 - Tre nya pluggar (nu sju):
@@ -79,6 +97,10 @@ bredvid originalet (originalet skrivs aldrig över), för admin och editors.
 | BAND i vila, 30 Hz–18 kHz | rak inom 0,02 dB |
 | Alla sju pluggar i rad, hårt drivet | sann topp ut på taket (-1,0 dBTP), export = uppspelning |
 | AUTO mot -14, -9 och -18 LUFS | träffar inom 0,2 LU och håller taket |
+| LUGN, en resonans 3,1 kHz i skärt brus | resonansen dämpas 15 dB, bruset intill 0,0 dB, en svag ton vid 800 Hz 0,5 dB |
+| LUGN på fullt, brus utan resonanser | nivån ändras 0,00 dB |
+| LUGN DELTA | det borttagna + det bearbetade = originalet |
+| DYN och ESS | sänker bara sitt band, bara över tröskeln; i vila exakt orört |
 
 Känt: KLIPP:s tak gäller vågens toppar före bandbegränsningen; efteråt kan toppen ligga upp till ungefär 1 dB
 över (lägg TAK efter, det är den som håller den sanna toppen).
@@ -90,7 +112,9 @@ allra närmast halva samplingsfrekvensen (20–24 kHz, t.ex. rent brus) kan på 
 ## Ännu inte
 
 - Synken mot portalen (steg två).
-- De-esser, dynamisk EQ, mitt/sida i TON, referenslåt, leveransmål, albumläge.
+- Mitt/sida i TON, leveransmål, albumläge.
+- LUGN skiljer inte en resonans från en ren, stark ton: båda sticker ut ur klangen. Börja lågt med DEPTH och
+  lyssna med DELTA på vad som faktiskt tas bort.
 - BAND visar en gemensam sänkning, inte en per band.
 - AUTO väljer nivå och försiktig klang; den lyssnar inte efter genre och ersätter inte öron.
 - Omsampling vid export (t.ex. 48 → 44,1 kHz).
@@ -100,7 +124,7 @@ allra närmast halva samplingsfrekvensen (20–24 kHz, t.ex. rent brus) kan på 
 ## Så hänger det ihop
 
 ```
-core/      ljudkärnan (C++, inga beroenden): filter.h, matare.h, pluggar.h, master_core.h, auto.h
+core/      ljudkärnan (C++, inga beroenden): filter.h, matare.h, pluggar.h (de tio pluggarna), master_core.h, auto.h
 ui/        gränssnittet (HTML/CSS/JS), samma för app och webb; bridge.js är enda kopplingen till ljudet
 web/       webben: master_wasm.cpp (kärnan som WebAssembly), worklet.js (ljudtråden), arbetare.js (filer, analys, export)
 app/       Mac-appen: Main.cpp (JUCE: fönster, ljudkort, filer, export), mac_webbvy.mm (släppta filer)

@@ -435,6 +435,99 @@ int main() {
         krav(egen <= -1.0 && tp <= -0.5, "alla sju i rad, hårt drivet (VÄRME +9, KLIPP +6, TAK +6): sann topp %.2f dBTP på egen mätare, %.2f på den idealiska referensen (tak -1,0)", egen, tp);
     }
 
+    // ------------------------------------------------------------ 10. LUGN, DYN, ESS
+    {
+        const double fs = 48000; const size_t N = 48000 * 6;
+        std::vector<float> a(N), b(N), ul, ur;
+        // skärt brus (lik musikens klang) i stereo
+        auto skart = [&](std::vector<float>& x) { double s0 = 0, s1 = 0, s2 = 0; for (auto& v : x) { const double w = brus(rng); s0 = 0.99765 * s0 + w * 0.0990460; s1 = 0.96300 * s1 + w * 0.2965164; s2 = 0.57000 * s2 + w * 1.0526913; v = (float)(0.25 * (s0 + s1 + s2 + w * 0.1848)); } };
+        skart(a); skart(b);
+        int lat = korKedja(fs, kLugn, {}, a, b, ul, ur);
+        double d = 0; for (size_t i = 0; i < N; ++i) d = std::max(d, (double)std::abs(ul[i] - a[i]) + std::abs(ur[i] - b[i]));
+        krav(d < 1e-6 && lat == 2048, "LUGN med DEPTH på noll: exakt orört och i takt (skillnad %.1e, fördröjning %d sampel borttagen)", d, lat);
+        // brus utan resonanser lämnas (nästan) i fred, även på full styrka
+        auto effekt = [](const std::vector<float>& x) { double e = 0; for (size_t i = x.size() / 3; i < x.size(); ++i) e += (double)x[i] * x[i]; return 10 * std::log10(e / (double)(x.size() - x.size() / 3)); };
+        korKedja(fs, kLugn, {{0, 100.0}}, a, b, ul, ur);
+        const double tapp = effekt(ul) - effekt(a);
+        krav(tapp > -0.8 && tapp <= 0.01, "LUGN på fullt, brus utan resonanser: nivån ändras bara %.2f dB", tapp);
+        // en resonans: en smal ton 3,1 kHz som sticker upp ur bruset, och en svagare vid 800 Hz
+        std::vector<float> ra = a, rb = b;
+        for (size_t i = 0; i < N; ++i) { const double t = (double)i / fs; const float v = (float)(0.12 * std::sin(2 * kPi * 3100 * t) + 0.02 * std::sin(2 * kPi * 800 * t)); ra[i] += v; rb[i] += v; }
+        korKedja(fs, kLugn, {{0, 100.0}}, ra, rb, ul, ur);
+        const double fore = ton(fs, ra, 3100), efter = ton(fs, ul, 3100), svagFore = ton(fs, ra, 800), svagEfter = ton(fs, ul, 800);
+        const double bredvid = ton(fs, ul, 5000) - ton(fs, ra, 5000);
+        krav(efter < fore - 8 && std::abs(svagEfter - svagFore) < 2.0, "LUGN: resonansen vid 3,1 kHz dämpas %.1f dB, den svaga tonen vid 800 Hz %.1f dB (bruset intill vid 5 kHz %.1f dB)", efter - fore, svagEfter - svagFore, bredvid);
+        // halva styrkan dämpar mindre; utanför området (TO 2 kHz) rörs resonansen inte
+        korKedja(fs, kLugn, {{0, 50.0}}, ra, rb, ul, ur);
+        const double halv = ton(fs, ul, 3100) - fore;
+        korKedja(fs, kLugn, {{0, 100.0}, {5, 1500.0}}, ra, rb, ul, ur);
+        const double utanfor = ton(fs, ul, 3100) - fore;
+        krav(halv < -2 && halv > efter - fore + 2 && std::abs(utanfor) < 0.3, "LUGN: DEPTH 50 %% dämpar %.1f dB; med området slut vid 1,5 kHz rörs 3,1 kHz inte (%.2f dB)", halv, utanfor);
+        // DELTA: det man hör är exakt det som tas bort
+        std::vector<float> dl, dr;
+        korKedja(fs, kLugn, {{0, 100.0}}, ra, rb, ul, ur);
+        korKedja(fs, kLugn, {{0, 100.0}, {7, 1.0}}, ra, rb, dl, dr);
+        d = 0; for (size_t i = 0; i < N; ++i) d = std::max(d, (double)std::abs(ul[i] + dl[i] - ra[i]));
+        krav(d < 1e-5 && ton(fs, dl, 3100) > fore - 6, "LUGN DELTA: det som hörs + det bearbetade = originalet (skillnad %.1e); resonansen ligger i det borttagna (%.1f dB)", d, ton(fs, dl, 3100));
+        // 96 kHz: längre FFT, samma beteende
+        std::vector<float> ha(96000 * 4), hb;
+        for (size_t i = 0; i < ha.size(); ++i) ha[i] = (float)(0.05 * brus(rng) + 0.12 * std::sin(2 * kPi * 3100 * (double)i / 96000.0));
+        hb = ha;
+        lat = korKedja(96000, kLugn, {{0, 100.0}}, ha, hb, ul, ur);
+        krav(lat == 4096 && ton(96000, ul, 3100) < ton(96000, ha, 3100) - 8, "LUGN vid 96 kHz: fördröjning %d sampel, resonansen dämpas %.1f dB", lat, ton(96000, ul, 3100) - ton(96000, ha, 3100));
+    }
+    {
+        const double fs = 48000;
+        std::vector<float> ul, ur;
+        // DYN: under tröskeln eller med RANGE 0 rörs inget; över tröskeln sänks bara det bandet
+        std::vector<float> s(48000 * 4);
+        for (size_t i = 0; i < s.size(); ++i) { const double t = (double)i / fs; s[i] = (float)(db2lin(-10) * std::sin(2 * kPi * 2500 * t) + db2lin(-20) * std::sin(2 * kPi * 200 * t)); }
+        korKedja(fs, kDyn, {}, s, s, ul, ur);
+        double d = 0; for (size_t i = 0; i < s.size(); ++i) d = std::max(d, (double)std::abs(ul[i] - s[i]));
+        krav(d < 1e-6, "DYN med RANGE på noll ändrar inte ljudet (%.1e)", d);
+        korKedja(fs, kDyn, {{4, -30.0}, {5, -6.0}}, s, s, ul, ur);   // band 2 (2,5 kHz): tröskel -30, range -6
+        krav(nara(ton(fs, ul, 2500), -16.0, 0.3) && nara(ton(fs, ul, 200), -20.0, 0.1), "DYN: 2,5 kHz över tröskeln sänks 6 dB (till %.2f dB), 200 Hz ligger kvar (%.2f dB)", ton(fs, ul, 2500), ton(fs, ul, 200));
+        korKedja(fs, kDyn, {{4, -5.0}, {5, -6.0}}, s, s, ul, ur);    // tröskeln över nivån: inget händer
+        krav(nara(ton(fs, ul, 2500), -10.0, 0.05), "DYN: under tröskeln händer inget (%.2f dB)", ton(fs, ul, 2500));
+        korKedja(fs, kDyn, {{4, -30.0}, {5, 4.0}}, s, s, ul, ur);    // positiv range: höjer
+        krav(nara(ton(fs, ul, 2500), -6.0, 0.3), "DYN: positiv RANGE höjer i stället (%.2f dB)", ton(fs, ul, 2500));
+        // ESS: i vila exakt orört; stark diskant dras ner, basen rörs inte
+        std::vector<float> e(48000 * 3);
+        for (size_t i = 0; i < e.size(); ++i) { const double t = (double)i / fs; e[i] = (float)(db2lin(-12) * std::sin(2 * kPi * 8000 * t) + db2lin(-12) * std::sin(2 * kPi * 300 * t)); }
+        korKedja(fs, kEss, {}, e, e, ul, ur);
+        d = 0; for (size_t i = 0; i < e.size(); ++i) d = std::max(d, (double)std::abs(ul[i] - e[i]));
+        krav(d < 1e-6, "ESS i vila ändrar inte ljudet (%.1e)", d);
+        korKedja(fs, kEss, {{1, -30.0}, {2, 8.0}}, e, e, ul, ur);
+        // diskanten ligger 15 dB över tröskeln (effektivvärde -15 mot -30): 4:1 ger 11 dB, taket RANGE är 8 dB.
+        // Hyllan har halva sänkningen vid själva frekvensen (6,5 kHz) och nästan hela vid 8 kHz.
+        krav(ton(fs, ul, 8000) < -17.0 && ton(fs, ul, 8000) > -20.5 && nara(ton(fs, ul, 300), -12.0, 0.05), "ESS: 8 kHz över tröskeln dras ner från -12 till %.2f dB (högst 8 dB), 300 Hz ligger kvar (%.2f dB)", ton(fs, ul, 8000), ton(fs, ul, 300));
+    }
+
+    // ------------------------------------------------------------ 11. referenslåt och genomsnittligt spektrum
+    {
+        const double fs = 48000; const size_t N = 48000 * 4;
+        auto a = sinus(fs, 1000, -20, 4); auto rf = sinus(fs, 3000, -8, 1);   // referensen är kortare och starkare
+        Motor m; m.forbered(fs); m.sattLjud(a.data(), a.data(), (long long)N); m.sattPlugg(0, kTon); m.sattParam(0, 14, 6);
+        m.sattReferens(rf.data(), rf.data(), (long long)rf.size());
+        std::vector<float> ul(N), ur(N);
+        m.lyssnaReferens(true); m.spela(true); m.process(ul.data(), ur.data(), (int)N);
+        double d = 0; for (size_t i = 0; i < N; ++i) d = std::max(d, (double)std::abs(ul[i] - rf[i % rf.size()]));
+        krav(d < 1e-6, "referensen spelas orörd från samma ställe som låten, och går runt när den är kortare (%.1e)", d);
+        // lika ljudstyrka: referensen sänks till den nivå den som anropar anger
+        m.sattMatch(true); m.sattMatchSkillnad(6.0); m.sattRefNiva(-12.0); m.sok(0); m.spela(true); m.process(ul.data(), ur.data(), (int)N);
+        double pk = 0; for (size_t i = N - 4800; i < N; ++i) pk = std::max(pk, (double)std::abs(ul[i]));
+        krav(nara(lin2db(pk), -20.0, 0.25), "referensen med lika ljudstyrka: -8 dBFS spelas på %.2f dBFS (12 dB lägre, nivån glider dit)", lin2db(pk));
+        m.lyssnaReferens(false); m.sok(0); m.spela(true); m.process(ul.data(), ur.data(), (int)N);
+        krav(nara(ton(fs, ul, 1000), -20.0, 0.1), "tillbaka på mastern: 1 kHz på %.2f dBFS (mastern +6 dB, sänkt 6 dB av lika ljudstyrka)", ton(fs, ul, 1000));
+        // genomsnittligt spektrum över hela låten
+        Offline o; o.m.forbered(fs); o.start(a.data(), a.data(), (long long)N, nullptr, nullptr); o.sattSnitt(true);
+        while (!o.klar()) o.steg(5000);
+        float sn[Matare::kBand]; o.snitt(sn);
+        int bast = 0; for (int b = 1; b < Matare::kBand; ++b) if (sn[b] > sn[bast]) bast = b;
+        const double f = 20.0 * std::pow(1000.0, (bast + 0.5) / Matare::kBand);
+        krav(f > 900 && f < 1100 && nara(sn[bast], -20.0, 1.0), "genomsnittligt spektrum: 1 kHz på -20 dBFS visas vid %.0f Hz som %.1f dB", f, sn[bast]);
+    }
+
     std::printf("\n%s (%d fel)\n", fel ? "TESTERNA GICK INTE IGENOM" : "ALLA TESTER GICK IGENOM", fel);
     return fel ? 1 : 0;
 }

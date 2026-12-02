@@ -124,9 +124,9 @@ function sattKedja(k) {
 }
 
 // kör hela låten genom kedjan i bitar; ger null om ett nyare jobb tog över
-async function kor(kedja, ul, ur, min, framsteg) {
+async function kor(kedja, ul, ur, min, framsteg, kalla) {
   sattKedja(kedja);
-  e.mm_off_start(pl, pr, N, ul, ur);
+  if (kalla) e.mm_off_start(kalla.l, kalla.r, kalla.n, 0, 0); else e.mm_off_start(pl, pr, N, ul, ur);
   const tp = e.mm_off_toppar();
   const tot = e.mm_off_totalt(), bit = Math.max(4096, Math.round(fs / 2));
   let klart = 0, senast = 0;
@@ -136,7 +136,7 @@ async function kor(kedja, ul, ur, min, framsteg) {
     if (nu - senast > 40) { senast = nu; framsteg(klart / tot); await vila(); if (min !== omgang) return null; }
   }
   const r = new Float64Array(e.memory.buffer, e.mm_off_resultat(), 4);
-  return { lufs: r[0], tp: r[1], lra: r[2], klipp: r[3], peaks: new Float32Array(e.memory.buffer, tp, 3200).slice() };
+  return { lufs: r[0], tp: r[1], lra: r[2], klipp: r[3], peaks: new Float32Array(e.memory.buffer, tp, 3200).slice(), snitt: new Float32Array(e.memory.buffer, e.mm_off_snitt(), 96).slice() };
 }
 
 function fria() { if (pl) e.mm_free(pl); if (pr) e.mm_free(pr); pl = pr = 0; N = 0; }
@@ -243,6 +243,24 @@ onmessage = async (ev) => {
       const ut = await exportera(modsTillKedja(mods), m.bits, min, steg(m.auto ? 0.75 : 0.3, 1));
       if (ut) postMessage({ t: "batch1", id: m.id, state: "done", p: 1, wav: ut.wav, bits: m.bits === 16 ? 16 : 24, fs, lufsIn, mods, auto: !!m.auto, lufs: ut.res.lufs, tp: ut.res.tp, lra: ut.res.lra }, [ut.wav]);
       fria();
+      return;
+    }
+    if (m.t === "refFil") {   // läs referenslåten och skicka tillbaka ljudet (omsampling görs i webbläsaren om det behövs)
+      const buf = await m.fil.arrayBuffer();
+      const ljud = lasWav(buf) || lasAiff(buf);
+      if (!ljud) { postMessage({ t: "avkoda", id: m.id, buf, ref: true }, [buf]); return; }
+      postMessage({ t: "refLjud", id: m.id, l: ljud.l, r: ljud.r, fs: ljud.fs }, [ljud.l.buffer, ljud.r.buffer]);
+      return;
+    }
+    if (m.t === "refAnalys") {   // referensens ljudstyrka och genomsnittliga spektrum (i låtens samplingsfrekvens)
+      if (!fs) return;
+      const min = ++omgang, n = m.l.length;
+      const a = e.mm_alloc(n), b = e.mm_alloc(n);
+      if (!a || !b) { if (a) e.mm_free(a); if (b) e.mm_free(b); throw new Error("Not enough memory for the reference."); }
+      f32(a, n).set(m.l); f32(b, n).set(m.r);
+      const r = await kor(null, 0, 0, min, () => {}, { l: a, r: b, n });
+      e.mm_free(a); e.mm_free(b);
+      postMessage(r ? { t: "ref", id: m.id, state: "done", lufs: r.lufs, tp: r.tp, snitt: r.snitt } : { t: "ref", id: m.id, state: "avbrutet" });
       return;
     }
     if (m.t === "tom") { ++omgang; fria(); return; }

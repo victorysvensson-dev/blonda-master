@@ -13,7 +13,8 @@ class MasterProcessor extends AudioWorkletProcessor {
     e.mm_init(sampleRate);
     this.nMv = e.mm_antal_mv(); this.nBand = e.mm_antal_band(); this.nGon = e.mm_antal_gon();
     this.pl = 0; this.pr = 0;   // låtens minne i wasm
-    this.n = 0;
+    this.rl = 0; this.rr = 0;   // referenslåtens
+    this.n = 0; this.visa = -1;
     this.port.onmessage = (ev) => this.msg(ev.data);
   }
 
@@ -46,10 +47,27 @@ class MasterProcessor extends AudioWorkletProcessor {
       case "play": e.mm_spela(m.on ? 1 : 0); break;
       case "seek": e.mm_sok(m.pos); break;
       case "loop": e.mm_slinga(m.a || 0, m.b || 0); break;
-      case "ab": e.mm_original(m.orig ? 1 : 0); break;
+      case "ab": e.mm_original(m.orig ? 1 : 0); e.mm_lyssna_ref(m.ref ? 1 : 0); break;
+      case "ref": {   // referenslåten (eller ingen)
+        e.mm_ref(0, 0, 0);
+        if (this.rl) e.mm_free(this.rl);
+        if (this.rr) e.mm_free(this.rr);
+        this.rl = this.rr = 0;
+        if (m.l && m.l.length) {
+          const n = m.l.length;
+          this.rl = e.mm_alloc(n); this.rr = e.mm_alloc(n);
+          if (!this.rl || !this.rr) { this.port.postMessage({ t: "fel", fel: "minne" }); this.rl = this.rr = 0; break; }
+          new Float32Array(e.memory.buffer, this.rl, n).set(m.l);
+          new Float32Array(e.memory.buffer, this.rr, n).set(m.r || m.l);
+          e.mm_ref(this.rl, this.rr, n);
+        }
+        break;
+      }
+      case "refniva": e.mm_ref_niva(m.db); break;
       case "match": e.mm_match(m.on ? 1 : 0); break;
       case "matchlu": e.mm_match_lu(m.lu == null ? NaN : m.lu); break;
       case "reset": e.mm_nolla_matare(); break;
+      case "visa": this.visa = m.s == null ? -1 : m.s | 0; break;
     }
   }
 
@@ -67,7 +85,8 @@ class MasterProcessor extends AudioWorkletProcessor {
       const v = new Float64Array(mem, e.mm_matvarden(), this.nMv).slice();
       const spec = new Float32Array(e.memory.buffer, e.mm_spektrum(), this.nBand).slice();
       const gon = new Float32Array(e.memory.buffer, e.mm_gon(), this.nGon * 2).slice();
-      this.port.postMessage({ t: "m", v, spec, gon, gw: e.mm_gon_w() }, [v.buffer, spec.buffer, gon.buffer]);
+      const red = this.visa >= 0 ? new Float32Array(e.memory.buffer, e.mm_bild(this.visa), this.nBand).slice() : null;
+      this.port.postMessage({ t: "m", v, spec, gon, gw: e.mm_gon_w(), red }, red ? [v.buffer, spec.buffer, gon.buffer, red.buffer] : [v.buffer, spec.buffer, gon.buffer]);
     }
     return true;
   }

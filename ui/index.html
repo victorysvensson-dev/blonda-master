@@ -20,7 +20,7 @@
   </header>
   <main>
     <section id="lat">
-      <div class="rub"><span>TRACKS</span><span class="fj"></span><button id="batch" class="kn">BATCH</button><button id="add" class="kn"><svg class="ic s" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>ADD</button></div>
+      <div class="rub"><span>TRACKS</span><span class="fj"></span><button id="batch" class="kn">BATCH</button><button id="ref" class="kn vx" title="Pick a finished track to compare with">REF</button><button id="add" class="kn bara" title="Add audio files" aria-label="Add audio files"><svg class="ic s" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button></div>
       <div id="lista"></div>
       <div id="tips">DROP WAV OR AIFF FILES ANYWHERE</div>
     </section>
@@ -29,7 +29,7 @@
       <div id="transport">
         <button id="play" class="rund" aria-label="Play or stop"><svg class="ic" viewBox="0 0 24 24"><path class="pl" d="M8 5.5v13l11-6.5z"/><path class="st" d="M7 7h10v10H7z"/></svg></button>
         <div id="tid">0:00.0 <i>/ 0:00</i></div>
-        <div class="seg" id="ab"><button data-v="0" class="on">MASTER</button><button data-v="1">ORIGINAL</button></div>
+        <div class="seg" id="ab"><button data-v="0" class="on">MASTER</button><button data-v="1">ORIGINAL</button><button data-v="2" hidden>REFERENCE</button></div>
         <button id="match" class="kn vx" title="Play master and original equally loud">MATCH</button>
         <span class="fj"></span>
         <button id="bits" class="kn" title="Export bit depth: 24 bit, or 16 bit with dither">24 BIT</button>
@@ -46,6 +46,7 @@
         <div class="et">MASTER &#183; WHOLE TRACK</div>
         <canvas id="dInt"></canvas>
         <div class="rad"><span>ORIGINAL</span><b id="oInt">&#8211;</b></div>
+        <div class="rad" id="refRad" hidden><span>REFERENCE</span><b id="rInt">&#8211;</b></div>
         <div class="rad"><span>TRUE PEAK</span><b id="fTp">&#8211;</b></div>
         <div class="rad"><span>RANGE (LRA)</span><b id="fLra">&#8211;</b></div>
         <div id="fProg"><i></i></div>

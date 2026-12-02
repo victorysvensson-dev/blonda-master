@@ -39,6 +39,10 @@ EXPORT(mm_ordning) void mm_ordning(int a, int b, int c, int d, int e, int f, int
 EXPORT(mm_original) void mm_original(int on) { motor->lyssnaOriginal(on != 0); }
 EXPORT(mm_match) void mm_match(int on) { motor->sattMatch(on != 0); }
 EXPORT(mm_match_lu) void mm_match_lu(double lu) { motor->sattMatchSkillnad(lu); }
+// referenslåten (samma samplingsfrekvens som låten); 0, 0, 0 tar bort den
+EXPORT(mm_ref) void mm_ref(const float* l, const float* r, double n) { motor->sattReferens(l, r, (long long)n); }
+EXPORT(mm_lyssna_ref) void mm_lyssna_ref(int on) { motor->lyssnaReferens(on != 0); }
+EXPORT(mm_ref_niva) void mm_ref_niva(double db) { motor->sattRefNiva(db); }
 EXPORT(mm_nolla_matare) void mm_nolla_matare() { motor->nollaMatare(); }
 EXPORT(mm_latens) int mm_latens() { return motor->latens(); }
 
@@ -49,6 +53,8 @@ EXPORT(mm_matvarden) double* mm_matvarden() { motor->matvarden(mv); return mv; }
 EXPORT(mm_antal_mv) int mm_antal_mv() { return Motor::mAntal; }
 EXPORT(mm_spektrum) float* mm_spektrum() { motor->mat.spektrum(); return motor->mat.band; }
 EXPORT(mm_antal_band) int mm_antal_band() { return Matare::kBand; }
+// det en plugg gör just nu per frekvens (LUGN:s dämpning, DYN:s kurva): 96 värden i dB
+EXPORT(mm_bild) float* mm_bild(int plats) { static float b[Lugn::kVisa]; motor->bild(plats, b); return b; }
 EXPORT(mm_gon) float* mm_gon() { return motor->mat.gon; }
 EXPORT(mm_gon_w) int mm_gon_w() { return motor->mat.gw; }
 EXPORT(mm_antal_gon) int mm_antal_gon() { return Matare::kGon; }
@@ -70,7 +76,10 @@ EXPORT(mm_off_start) void mm_off_start(const float* l, const float* r, double n,
     off->m.forbered(motor->samplingsfrekvens());
     off->m.kopieraInstallningar(*motor);
     off->start(l, r, (long long)n, ul, ur);
+    off->sattSnitt(true);
 }
+// låtens genomsnittliga spektrum efter körningen: 96 band i dB, samma skala som spektrumet på skärmen
+EXPORT(mm_off_snitt) float* mm_off_snitt() { static float sn[Matare::kBand]; off->snitt(sn); return sn; }
 // vågformens översikt av mastern: 1600 kolumner med min och max, fylls medan mm_off_steg går
 EXPORT(mm_off_toppar) float* mm_off_toppar() { static float t[2 * 1600]; off->sattToppar(t, 1600); return t; }
 EXPORT(mm_off_steg) double mm_off_steg(double max) { return (double)off->steg((long long)max); }

@@ -202,6 +202,11 @@ private:
         for (float x : motor.mat.gon) go.add((double)x);
         auto o = medd("m");
         o->setProperty("v", va); o->setProperty("spec", sp); o->setProperty("gon", go); o->setProperty("gw", motor.mat.gw);
+        if (visaPlats >= 0) {   // det den valda pluggen gör just nu per frekvens (LUGN, DYN)
+            float b[bm::Lugn::kVisa]; motor.bild(visaPlats, b);
+            juce::Array<juce::var> rd; for (float x : b) rd.add((double)x);
+            o->setProperty("red", rd);
+        }
         skicka(o.get());
     }
 
@@ -271,9 +276,17 @@ private:
         else if (t == "play") motor.spela((bool)m["on"]);
         else if (t == "seek") motor.sok((long long)(double)m["pos"]);
         else if (t == "loop") motor.sattSlinga((long long)(double)m["a"], (long long)(double)m["b"]);
-        else if (t == "ab") motor.lyssnaOriginal((bool)m["orig"]);
+        else if (t == "ab") { motor.lyssnaOriginal((bool)m["orig"]); motor.lyssnaReferens((bool)m["ref"]); }
+        else if (t == "ref") {
+            const auto id = m["id"].isString() ? m["id"].toString() : juce::String();
+            refId = filer.count(id.toStdString()) ? id : juce::String();
+            ++refNr;
+            if (refId.isEmpty()) { slappRef(); auto o = medd("ref"); o->setProperty("state", "none"); skicka(o.get()); }
+            else refStart();
+        }
         else if (t == "match") motor.sattMatch((bool)m["on"]);
         else if (t == "reset") motor.nollaMatare();
+        else if (t == "visa") visaPlats = m["s"].isVoid() ? -1 : (int)m["s"];
         else if (t == "export") exportera((int)m["bits"] == 16 ? 16 : 24);
         else if (t == "auto") korAuto((double)m["lufs"], (double)m["tak"]);
         else if (t == "batch") batch(m);
@@ -315,6 +328,8 @@ private:
         else motor.sattLjud(nullptr, nullptr, 0);
         motor.nollaLjud();
         motor.sattMatchSkillnad(std::numeric_limits<double>::quiet_NaN());
+        motor.sattReferens(nullptr, nullptr, 0); ref.reset();   // referensen läses om för den nya låten
+        masterLufs = std::numeric_limits<double>::quiet_NaN();
         rsL.reset(); rsR.reset(); kvar = 0;
         lat = std::move(ny);
     }
@@ -359,6 +374,7 @@ private:
                 og->setProperty("lufs", tal(ny->oLufs)); og->setProperty("tp", tal(ny->oTp)); og->setProperty("lra", tal(ny->oLra));
                 o->setProperty("orig", og.get()); o->setProperty("peaks", toppar);
                 jag->skicka(o.get());
+                if (jag->refId.isNotEmpty()) jag->refStart();
                 if (std::abs(ny->fs - jag->enhetFs) > 0.5 && jag->enhetFs > 0)
                     jag->fel("This track is " + juce::String(ny->fs / 1000.0, 1) + " kHz and the audio output runs at " + juce::String(jag->enhetFs / 1000.0, 1) + " kHz. Listening is resampled; the export is not affected.");
             });
@@ -369,7 +385,7 @@ private:
     bool korAllt(bm::Offline& off, const Lat& l, juce::AudioBuffer<float>* ut, int min, const char* typ, float* toppar = nullptr) {
         const int n = l.buf.getNumSamples();
         off.start(l.buf.getReadPointer(0), l.buf.getReadPointer(1), n, ut ? ut->getWritePointer(0) : nullptr, ut ? ut->getWritePointer(1) : nullptr);
-        if (toppar) off.sattToppar(toppar, kToppar);
+        if (toppar) { off.sattToppar(toppar, kToppar); off.sattSnitt(true); }
         juce::Component::SafePointer<Huvud> jag(this);
         const auto id = l.id;
         double senast = 0;
@@ -399,13 +415,17 @@ private:
             auto toppar = std::make_shared<std::vector<float>>(2 * (size_t)kToppar);
             if (!korAllt(*off, *l, nullptr, min, "full", toppar->data())) return;
             const double lufs = off->m.mat.ls.integrerad(), tp = bm::lin2db(off->m.mat.tpMax), lra = off->m.mat.ls.lra();
-            juce::MessageManager::callAsync([jag, l, lufs, tp, lra, min, toppar] {
+            float sn[bm::Matare::kBand]; off->snitt(sn);
+            juce::Array<juce::var> snitt; for (float v : sn) snitt.add((double)v);
+            juce::MessageManager::callAsync([jag, l, lufs, tp, lra, min, toppar, snitt] {
                 if (jag == nullptr || min != jag->omgang.load()) return;
                 jag->motor.sattMatchSkillnad(lufs > -70 && l->oLufs > -70 ? lufs - l->oLufs : std::numeric_limits<double>::quiet_NaN());
                 auto o = medd("full"); o->setProperty("id", l->id); o->setProperty("state", "done"); o->setProperty("p", 1.0);
                 o->setProperty("lufs", tal(lufs)); o->setProperty("tp", tal(tp)); o->setProperty("lra", tal(lra));
                 juce::Array<juce::var> pk; for (float v : *toppar) pk.add((double)v);
                 o->setProperty("peaks", pk);   // mastern som vågform, bredvid originalets
+                o->setProperty("snitt", snitt);   // hela mastern som genomsnittligt spektrum
+                jag->masterLufs = lufs; jag->refNiva();
                 jag->skicka(o.get());
             });
         });
@@ -447,6 +467,73 @@ private:
                     jag->skicka(o.get());
                     jag->analysOm = 3;   // analysen avbröts av exporten: kör den igen
                 });
+            });
+        });
+    }
+
+    // ---------------------------------------------------------------- referenslåten
+    void slappRef() {
+        const juce::SpinLock::ScopedLockType l(las);
+        motor.sattReferens(nullptr, nullptr, 0);
+        ref.reset();
+    }
+    // referensens nivå vid MATCH: samma som det man annars hör (den tystare av master och original)
+    void refNiva() {
+        if (!ref || !lat) return;
+        const double hord = juce::jmin(std::isfinite(masterLufs) ? masterLufs : lat->oLufs, lat->oLufs);
+        motor.sattRefNiva(hord > -70 && ref->oLufs > -70 ? juce::jmin(0.0, hord - ref->oLufs) : 0.0);
+    }
+    // läser referensen, samplar om den till låtens samplingsfrekvens om det behövs, och mäter den
+    void refStart() {
+        const auto it = filer.find(refId.toStdString());
+        if (it == filer.end() || !lat) return;
+        const juce::File f = it->second;
+        const auto id = refId;
+        const double tillFs = lat->fs;
+        const auto latId = lat->id;
+        const int nr = ++refNr;
+        { auto o = medd("ref"); o->setProperty("id", id); o->setProperty("state", "run"); skicka(o.get()); }
+        juce::Component::SafePointer<Huvud> jag(this);
+        poolB.addJob([this, jag, f, id, tillFs, latId, nr] {
+            juce::String felText;
+            auto ny = lasFil(format, f, felText);
+            juce::Array<juce::var> snitt;
+            if (ny && nr == refNr.load()) {
+                ny->id = id;
+                if (std::abs(ny->fs - tillFs) > 0.5) {   // annan samplingsfrekvens än låten: samplas om (bara för lyssning och jämförelse)
+                    const int n = ny->buf.getNumSamples();
+                    const double kvot = ny->fs / tillFs;
+                    const int nUt = juce::jmax(1, (int)std::llround(n / kvot));
+                    juce::AudioBuffer<float> ut(2, nUt);
+                    std::vector<float> in((size_t)n + 256, 0.0f);
+                    for (int c = 0; c < 2; ++c) {
+                        std::copy(ny->buf.getReadPointer(c), ny->buf.getReadPointer(c) + n, in.begin());
+                        juce::WindowedSincInterpolator rs;
+                        rs.process(kvot, in.data(), ut.getWritePointer(c), nUt);
+                    }
+                    ny->buf = std::move(ut); ny->fs = tillFs;
+                }
+                auto off = std::make_unique<bm::Offline>();
+                off->m.forbered(ny->fs);
+                off->start(ny->buf.getReadPointer(0), ny->buf.getReadPointer(1), ny->buf.getNumSamples(), nullptr, nullptr);
+                off->sattSnitt(true);
+                while (!off->klar()) { off->steg(65536); if (nr != refNr.load() || stang.load()) return; }
+                ny->oLufs = off->m.mat.ls.integrerad(); ny->oTp = bm::lin2db(off->m.mat.tpMax);
+                float sn[bm::Matare::kBand]; off->snitt(sn);
+                for (float v : sn) snitt.add((double)v);
+            }
+            juce::MessageManager::callAsync([jag, ny, felText, snitt, id, latId, nr] {
+                if (jag == nullptr || nr != jag->refNr.load() || !jag->lat || jag->lat->id != latId) return;
+                auto o = medd("ref"); o->setProperty("id", id);
+                if (!ny) { o->setProperty("state", "fel"); o->setProperty("fel", felText); jag->skicka(o.get()); return; }
+                {
+                    const juce::SpinLock::ScopedLockType l(jag->las);
+                    jag->motor.sattReferens(ny->buf.getReadPointer(0), ny->buf.getReadPointer(1), ny->buf.getNumSamples());
+                    jag->ref = ny;
+                }
+                jag->refNiva();
+                o->setProperty("state", "done"); o->setProperty("lufs", tal(ny->oLufs)); o->setProperty("tp", tal(ny->oTp)); o->setProperty("snitt", snitt);
+                jag->skicka(o.get());
             });
         });
     }
@@ -601,6 +688,9 @@ private:
     bm::Motor motor;
     juce::SpinLock las;
     std::shared_ptr<Lat> lat;
+    std::shared_ptr<Lat> ref;          // referenslåten, i låtens samplingsfrekvens
+    juce::String refId; std::atomic<int> refNr {0};
+    double masterLufs = std::numeric_limits<double>::quiet_NaN();
     double enhetFs = 0;
     juce::WindowedSincInterpolator rsL, rsR;
     std::vector<float> inL, inR, utL, utR; int kvar = 0;
@@ -615,6 +705,7 @@ private:
     juce::ThreadPool pool {1};
     juce::ThreadPool poolB {1};        // batchen
     int webbvyRakna = 25;
+    int visaPlats = -1;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(Huvud)
 };

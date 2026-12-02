@@ -6,7 +6,7 @@
 "use strict";
 
 const Bridge = (() => {
-  const on = { init: null, tracks: null, loaded: null, m: null, full: null, exp: null, kurva: null, fel: null, auto: null, batch: null };
+  const on = { init: null, tracks: null, loaded: null, m: null, full: null, exp: null, kurva: null, fel: null, auto: null, batch: null, ref: null };
   const juce = !!(window.__JUCE__ && window.__JUCE__.backend);
 
   // ------------------------------------------------------------------ Mac-appen
@@ -34,6 +34,7 @@ const Bridge = (() => {
   let vantar = null;           // låt som håller på att läsas in
   let kedja = null;            // senaste kedjan från gränssnittet
   let analysT = 0, autoPagar = false;
+  let refId = null, refLufs = null, masterLufs = null;   // referenslåten
   const fel = (text, id) => on.fel && on.fel({ t: "fel", fel: text, id });
 
   async function start() {
@@ -72,6 +73,37 @@ const Bridge = (() => {
     if (ctx.state !== "running") ctx.resume();
   }
   const post = (m, tr) => { if (node) node.port.postMessage(m, tr || []); };
+
+  // ------------------------------------------------------------------ referenslåten
+  function refStart() {
+    const f = refId && filer.get(refId);
+    if (!f || !nu) return;
+    refLufs = null;
+    on.ref && on.ref({ t: "ref", id: refId, state: "run" });
+    arb.postMessage({ t: "refFil", id: refId, fil: f.fil });
+  }
+  async function refLjud(id, l, r, fs) {
+    if (id !== refId || !nu) return;
+    const till = nu.fs, lat = nu.id;
+    if (fs !== till) {   // annan samplingsfrekvens än låten: samplas om (bara för lyssning och jämförelse)
+      const OC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+      const oc = new OC(2, Math.max(1, Math.round((l.length * till) / fs)), till);
+      const buf = oc.createBuffer(2, l.length, fs);
+      buf.getChannelData(0).set(l); buf.getChannelData(1).set(r);
+      const src = oc.createBufferSource(); src.buffer = buf; src.connect(oc.destination); src.start();
+      const ut = await oc.startRendering();
+      l = new Float32Array(ut.getChannelData(0)); r = new Float32Array(ut.getChannelData(1));
+    }
+    if (id !== refId || !nu || nu.id !== lat) return;   // något byttes under tiden
+    arb.postMessage({ t: "refAnalys", id, l, r });        // en kopia till analysen
+    post({ t: "ref", l, r }, [l.buffer, r.buffer]);       // och ljudet till uppspelningen
+  }
+  // referensens nivå vid MATCH: samma som det man annars hör (den tystare av master och original)
+  function refNiva() {
+    if (refLufs == null || !nu) return;
+    const hord = Math.min(masterLufs == null ? nu.orig.lufs : masterLufs, nu.orig.lufs);
+    post({ t: "refniva", db: hord > -70 && refLufs > -70 ? Math.min(0, hord - refLufs) : 0 });
+  }
 
   async function avkoda(buf) {
     const AC = window.AudioContext || window.webkitAudioContext;
@@ -132,6 +164,18 @@ const Bridge = (() => {
 
   async function fran(m) {
     if (m.t === "auto") { if (m.state !== "run") autoPagar = false; if (nu && m.id === nu.id) on.auto && on.auto(m); return; }
+    if (m.t === "refLjud") { refLjud(m.id, m.l, m.r, m.fs).catch(() => { on.ref && on.ref({ t: "ref", id: m.id, state: "fel", fel: "The reference could not be prepared." }); }); return; }
+    if (m.t === "ref") {
+      if (m.id !== refId) return;
+      if (m.state === "done") { refLufs = m.lufs; refNiva(); on.ref && on.ref(m); analysera(50); }
+      else if (m.state === "avbrutet") refStart();   // ett annat jobb kom emellan: börja om
+      return;
+    }
+    if (m.t === "avkoda" && m.ref) {
+      try { const ljud = await avkoda(m.buf); await refLjud(m.id, ljud.l, ljud.r, ljud.fs); }
+      catch (e) { on.ref && on.ref({ t: "ref", id: m.id, state: "fel", fel: "This file type cannot be read. Use WAV or AIFF." }); }
+      return;
+    }
     if (m.t === "avkoda") {   // inte WAV/AIFF: webbläsaren avkodar (MP3, FLAC, M4A …), då med ljudutgångens samplingsfrekvens
       try { const ljud = await avkoda(m.buf); arb.postMessage({ t: "fil", id: m.id, ljud }, [ljud.l.buffer, ljud.r.buffer]); }
       catch (e) { vantar = null; on.loaded && on.loaded({ t: "loaded", id: m.id, ok: false, err: "This file type cannot be read. Use WAV or AIFF." }); }
@@ -145,10 +189,13 @@ const Bridge = (() => {
       post({ t: "play", on: false });
       post({ t: "matchlu", lu: null });
       post({ t: "ljud", id: m.id, l: m.l, r: m.r }, [m.l.buffer, m.r.buffer]);
+      masterLufs = null;
+      if (refId) refStart();   // referensen läses om för den här låten (samplingsfrekvensen kan vara en annan)
       on.loaded && on.loaded({ t: "loaded", id: m.id, ok: true, fs: m.fs, n: m.n, bits: m.bits, flyt: m.flyt, ch: m.ch, orig: m.orig, peaks: m.peaks });
     } else if (m.t === "full") {
       if (!nu || m.id !== nu.id) return;
       if (m.state === "done") post({ t: "matchlu", lu: m.lufs > -70 && nu.orig.lufs > -70 ? m.lufs - nu.orig.lufs : null });
+      if (m.state === "done") { masterLufs = m.lufs; refNiva(); }
       on.full && on.full(m);
     } else if (m.t === "exp") {
       if (m.state === "done") {
@@ -161,7 +208,8 @@ const Bridge = (() => {
         analysera(50);   // arbetarens analys avbröts av exporten: kör den igen
       } else on.exp && on.exp(m);
     } else if (m.t === "fel") {
-      if (m.jobb === "auto") { autoPagar = false; on.auto && on.auto({ t: "auto", id: m.id, state: "fel", fel: m.fel }); }
+      if (m.jobb === "refFil" || m.jobb === "refAnalys") { on.ref && on.ref({ t: "ref", id: m.id, state: "fel", fel: m.fel }); }
+      else if (m.jobb === "auto") { autoPagar = false; on.auto && on.auto({ t: "auto", id: m.id, state: "fel", fel: m.fel }); }
       else if (m.jobb === "fil") { vantar = null; on.loaded && on.loaded({ t: "loaded", id: m.id, ok: false, err: m.fel }); }
       else fel(m.fel, m.id);
     }
@@ -242,7 +290,8 @@ const Bridge = (() => {
       case "p": if (kedja) kedja.slots[m.s].p[m.i] = m.v; post(m); analysera(); break;
       case "on": if (kedja) kedja.slots[m.s].on = m.on; post(m); analysera(); break;
       case "play": if (ctx && ctx.state !== "running") ctx.resume(); post(m); break;
-      case "seek": case "loop": case "ab": case "match": case "reset": post(m); break;
+      case "seek": case "loop": case "ab": case "match": case "reset": case "visa": post(m); break;
+      case "ref": refId = m.id && filer.get(m.id) ? m.id : null; refLufs = null; if (!refId) { post({ t: "ref" }); on.ref && on.ref({ t: "ref", id: null, state: "none" }); } else refStart(); break;
       case "auto": if (nu) { clearTimeout(analysT); autoPagar = true; arb.postMessage({ t: "auto", id: nu.id, lufs: m.lufs, tak: m.tak }); } break;
       case "batch": batch(m.items, m.bits); break;
       case "export": if (nu && kedja) { clearTimeout(analysT); arb.postMessage({ t: "export", id: nu.id, kedja, bits: m.bits }); } break;

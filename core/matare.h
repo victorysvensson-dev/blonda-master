@@ -247,23 +247,30 @@ public:
     }
     double korrelation() const { const double d = std::sqrt(sLL * sRR); return d > 1e-12 ? sLR / d : 0.0; }
 
-    // räknar spektrumets staplar (dB) ur de senaste kFft samplen; anropas av den som visar (inte per sampel)
-    void spektrum() {
+    // de senaste kFft samplens effekt per band (starkaste frekvensen i varje band), utan utjämning
+    void rutaBand(double* ut) {
         for (int i = 0; i < kFft; ++i) { re[(size_t)i] = ringM[(size_t)((rw + i) % kFft)] * fonster[(size_t)i]; im[(size_t)i] = 0; }
         fft.kor(re.data(), im.data());
-        const double norm = 2.0 / (kFft * 0.5);   // Hann-fönstrets förstärkning är 0,5
         for (int b = 0; b < kBand; ++b) {
             const double f0 = 20.0 * std::pow(1000.0, (double)b / kBand), f1 = 20.0 * std::pow(1000.0, (double)(b + 1) / kBand);
             int i0 = (int)std::floor(f0 * kFft / fs), i1 = (int)std::ceil(f1 * kFft / fs);
             i0 = std::max(1, i0); i1 = std::min(kFft / 2 - 1, std::max(i1, i0 + 1));
             double mx = 0;
             for (int i = i0; i < i1; ++i) { const double m = (double)re[(size_t)i] * re[(size_t)i] + (double)im[(size_t)i] * im[(size_t)i]; if (m > mx) mx = m; }
-            const double db = i0 >= kFft / 2 - 1 ? kTyst : lin2db(std::sqrt(mx) * norm);
-            // lite lutning (3 dB/oktav) så att musik ser jämn ut, som i de flesta analysatorer
-            const double fc = std::sqrt(f0 * f1);
-            const double v = std::max(kTyst, db + 3.0 * std::log2(fc / 1000.0));
-            band[b] = (float)(v > band[b] ? v : band[b] + 0.35 * (v - band[b]));
+            ut[b] = i0 >= kFft / 2 - 1 ? 0.0 : mx;
         }
+    }
+    // effekt per band -> dB som de visas: lite lutning (3 dB/oktav) så att musik ser jämn ut, som i de flesta analysatorer
+    static double bandDb(double effekt, int b) {
+        const double norm = 2.0 / (kFft * 0.5);   // Hann-fönstrets förstärkning är 0,5
+        const double fc = 20.0 * std::pow(1000.0, (b + 0.5) / kBand);
+        return effekt > 0 ? std::max(kTyst, lin2db(std::sqrt(effekt) * norm) + 3.0 * std::log2(fc / 1000.0)) : kTyst;
+    }
+    // räknar spektrumets staplar (dB) ur de senaste kFft samplen; anropas av den som visar (inte per sampel)
+    void spektrum() {
+        double e[kBand];
+        rutaBand(e);
+        for (int b = 0; b < kBand; ++b) { const double v = bandDb(e[b], b); band[b] = (float)(v > band[b] ? v : band[b] + 0.35 * (v - band[b])); }
     }
 
     Ljudstyrka ls;

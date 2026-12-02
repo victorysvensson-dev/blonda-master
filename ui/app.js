@@ -8,13 +8,14 @@
   // mätvärdenas platser (samma som Motor::m... i core/master_core.h)
   const MV = { LAGE: 0, SPELAR: 1, MOM: 2, KORT: 3, INT: 4, LRA: 5, TP: 6, TPMAX: 7, PKL: 8, PKR: 9, KORR: 10, MATCH: 11, LAT: 12, KLIPP: 13, SLUT: 14, KORTFULL: 15, GR: 16 };
   const TYST = -99;
-  const GRTYP = new Set([2, 4, 5, 6]);   // pluggar som visar sin sänkning: TRYCK, TAK, KLIPP, BAND
+  const GRTYP = new Set([2, 4, 5, 6, 8, 9, 10]);   // pluggar som visar sin sänkning: TRYCK, TAK, KLIPP, BAND, LUGN, DYN, ESS
 
   const S = {
     version: "", defs: [], web: false,
     tracks: [], cur: null,            // cur = den valda låten (objektet)
     vald: 0,                          // vald plugg i kedjan (index i cur.mods)
-    orig: false, match: true, bits: 24,
+    orig: false, refHor: false, match: true, bits: 24,
+    ref: null,                        // referenslåten: { id, state, lufs, snitt }
     m: null,                          // senaste mätvärdena
     full: null,                       // analys av hela mastern
     loop: null,
@@ -70,6 +71,7 @@
   const tidTxt = (s, tiondel) => { s = Math.max(0, s); const m = Math.floor(s / 60), r = s - m * 60; return m + ":" + (tiondel ? r.toFixed(1).padStart(4, "0") : String(Math.floor(r)).padStart(2, "0")); };
   const lu = (v, enh) => (v == null || !(v > TYST) ? "\u2013" : v.toFixed(1) + (enh ? " " + enh : ""));
   function vardeTxt(d, v) {
+    if (d.id === "delta") return v > 0.5 ? "ON" : "OFF";
     if ((d.id === "hp" && v <= 10.5) || ((d.id === "sc" || d.id === "mono") && v <= 20.5)) return "OFF";
     if (d.enhet === "Hz") return v >= 1000 ? (v / 1000).toFixed(v >= 10000 ? 1 : 2) + " k" : v.toFixed(0) + " Hz";
     if (d.enhet === "dB" || d.enhet === "dBTP") return (v > 0 && d.min < 0 ? "+" : "") + v.toFixed(1) + " dB";
@@ -127,6 +129,7 @@
       else if (t.err) info = t.err.toUpperCase();
       else if (t.laddar) info = "READING \u2026";
       else if (t.fs) info = tidTxt(t.n / t.fs) + " \u00b7 " + (t.fs / 1000).toFixed(t.fs % 1000 ? 1 : 0) + " KHZ" + (t.bits ? " \u00b7 " + t.bits + (t.flyt ? " FLOAT" : " BIT") : "") + (t.orig ? " \u00b7 " + lu(t.orig.lufs) + " LUFS" : "");
+      if (S.ref && S.ref.id === t.id && !(bt && bt.state !== "done")) info = (S.ref.state === "done" ? "REFERENCE" : S.ref.state === "fel" ? "REFERENCE FAILED" : "REFERENCE \u2026") + "  \u00b7  " + info;
       b.appendChild(el("div", "i", info));
       const x = el("span", "x"); x.innerHTML = '<svg class="ic s" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>';
       x.onclick = (e) => { e.stopPropagation(); taBort(t); };
@@ -146,6 +149,7 @@
   function taBort(t) {
     const i = S.tracks.indexOf(t);
     S.tracks.splice(i, 1);
+    if (S.ref && S.ref.id === t.id) { S.ref = null; S.refHor = false; Bridge.send({ t: "ref", id: null }); Bridge.send({ t: "ab", orig: S.orig, ref: false }); }
     Bridge.send({ t: "remove", id: t.id });
     if (S.cur === t) { S.cur = null; S.full = null; S.m = null; if (S.tracks.length) valj(S.tracks[Math.min(i, S.tracks.length - 1)]); }
     ritaAllt();
@@ -249,6 +253,7 @@
     { namn: "LOUD", vad: "TIGHTER, +5 dB INTO THE LIMITER", mods: [[1, { 0: 30 }], [2, { 0: -20, 1: 2.5, 2: 15, 3: 150, 5: 2, 7: 80 }], [4, { 0: 5, 2: 80 }]] },
     { namn: "CLUB", vad: "LOW AND AIR LIFT, MONO BASS", mods: [[1, { 0: 28, 1: 80, 2: 1, 12: 10000, 13: 1 }], [2, { 0: -16, 1: 2, 2: 20, 3: 120, 5: 1.5, 7: 100 }], [3, { 0: 105, 1: 120 }], [4, { 0: 4, 1: -0.5, 2: 60 }]] },
     { namn: "SLEEP", vad: "SOFT TOP, SLOW LIMITER, NO PUSH", mods: [[1, { 0: 30, 12: 8000, 13: -1.5 }], [4, { 0: 0, 2: 300 }]] },
+    { namn: "SMOOTH", vad: "TAMES HARSH RESONANCES", mods: [[1, { 0: 25 }], [8, { 0: 40 }], [4, {}]] },
     { namn: "WARM", vad: "SATURATION INTO THE LIMITER", mods: [[1, { 0: 25 }], [7, { 0: 6 }], [4, { 0: 2 }]] },
     { namn: "PUNCH", vad: "SOFT CLIPPER SHAVES THE PEAKS FIRST", mods: [[1, { 0: 28 }], [5, { 0: 3, 1: -0.5, 2: 50 }], [4, { 0: 3, 2: 80 }]] },
   ];
@@ -343,8 +348,11 @@
       const r = ratt(q, () => m.p[i], (v) => { m.p[i] = v; Bridge.send({ t: "p", s: m.plats, i, v }); spara(); if (m.typ === 1) begarKurva(); });
       panel.rattar.push(r); rl.appendChild(r);
     });
-    if (m.typ === 1 || m.typ === 2 || m.typ === 5 || m.typ === 6) {
-      pk.classList.add(m.typ === 1 ? "kol" : "sida");
+    const stor = m.typ === 1 || m.typ === 8 || m.typ === 9;   // stor bild med rattarna i en rad under
+    if (stor) rl.style.gridTemplateColumns = "repeat(" + d.p.length + ", minmax(0, 1fr))";
+    Bridge.send({ t: "visa", s: m.typ === 8 || m.typ === 9 ? m.plats : null });
+    if (stor || m.typ === 2 || m.typ === 5 || m.typ === 6) {
+      pk.classList.add(stor ? "kol" : "sida");
       const b = el("div", "bild"), c = el("canvas"); b.appendChild(c); pk.appendChild(b); panel.bild = c;
       if (m.typ === 1) tonDrag(c, m);
     } else pk.classList.add("bara");
@@ -458,15 +466,62 @@
     g.textAlign = "left"; g.lineWidth = 1; g.strokeStyle = a;
     [x1, x2].forEach((x) => { g.beginPath(); g.moveTo(Math.round(x) + 0.5, 0); g.lineTo(Math.round(x) + 0.5, h); g.stroke(); });
   }
+  const spekBak = (g, w, h) => { if (!(S.m && S.m.spec)) return; g.fillStyle = farg("--svag"); g.beginPath(); g.moveTo(0, h); const n = S.m.spec.length; for (let i = 0; i < n; i++) g.lineTo(((i + 0.5) / n) * w, h - klamp((S.m.spec[i] + 84) / 84, 0, 1) * h); g.lineTo(w, h); g.fill(); };
+  const frekNat = (g, w, h) => { g.lineWidth = 1; g.strokeStyle = farg("--line"); g.fillStyle = farg("--mute"); g.font = '8px "BLONDA Mono", monospace'; g.textBaseline = "top"; [50, 100, 200, 500, 1000, 2000, 5000, 10000].forEach((f) => { const x = Math.round(fX(f, w)) + 0.5; g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); g.fillText(f >= 1000 ? f / 1000 + "k" : String(f), x + 4, 4); }); };
+  // LUGN: låtens spektrum, och ovanifrån det som dämpas just nu (ju längre ner, desto mer)
+  function ritaLugn() {
+    const c = panel.bild, m = panel.m, [g, w, h] = duk(c);
+    g.clearRect(0, 0, w, h);
+    const ink = farg("--ink"), mute = farg("--mute"), a = farg("--a");
+    frekNat(g, w, h); spekBak(g, w, h);
+    const x1 = fX(m.p[4], w), x2 = fX(Math.max(m.p[5], m.p[4] * 1.5), w);
+    g.fillStyle = farg("--svag"); g.fillRect(0, 0, x1, h); g.fillRect(x2, 0, w - x2, h);   // utanför området
+    const red = S.m && S.m.red, Y = (db) => 16 + (klamp(-db, 0, 18) / 18) * (h - 28);
+    g.strokeStyle = farg("--line"); g.fillStyle = mute;
+    [-6, -12, -18].forEach((db) => { const y = Math.round(Y(db)) + 0.5; g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); g.fillText(String(db), 4, y + 3); });
+    if (red) {
+      const n = red.length;
+      g.beginPath(); g.moveTo(0, Y(0)); for (let i = 0; i < n; i++) g.lineTo(((i + 0.5) / n) * w, Y(red[i])); g.lineTo(w, Y(0)); g.closePath();
+      g.fillStyle = a; g.globalAlpha = 0.85; g.fill(); g.globalAlpha = 1;
+      g.beginPath(); for (let i = 0; i < n; i++) { const x = ((i + 0.5) / n) * w, y = Y(red[i]); if (i) g.lineTo(x, y); else g.moveTo(x, y); }
+      g.strokeStyle = ink; g.lineWidth = 1.4; g.stroke();
+    }
+    if (m.p[7] > 0.5) { g.fillStyle = ink; g.font = '500 9px "BLONDA Mono", monospace'; g.textAlign = "right"; g.fillText("DELTA: YOU HEAR WHAT IS REMOVED", w - 8, h - 14); g.textAlign = "left"; }
+  }
+  // DYN: kurvan just nu (rör sig med musiken) och varje bands största rörelse som en ring
+  function ritaDyn() {
+    const c = panel.bild, m = panel.m, [g, w, h] = duk(c);
+    g.clearRect(0, 0, w, h);
+    const ink = farg("--ink"), mute = farg("--mute"), a = farg("--a");
+    frekNat(g, w, h); spekBak(g, w, h);
+    const y = (db) => h / 2 - (db / DB) * (h / 2 - 8);
+    g.strokeStyle = farg("--line"); g.fillStyle = mute;
+    [-12, -6, 0, 6, 12].forEach((db) => { const yy = Math.round(y(db)) + 0.5; g.globalAlpha = db === 0 ? 1 : 0.5; g.beginPath(); g.moveTo(0, yy); g.lineTo(w, yy); g.stroke(); g.globalAlpha = 1; if (db) g.fillText((db > 0 ? "+" : "") + db, 4, yy + 3); });
+    const red = S.m && S.m.red;
+    if (red) {
+      const n = red.length;
+      g.beginPath(); for (let i = 0; i < n; i++) { const x = ((i + 0.5) / n) * w, yy = y(red[i]); if (i) g.lineTo(x, yy); else g.moveTo(x, yy); }
+      g.strokeStyle = ink; g.lineWidth = 1.6; g.stroke();
+      g.lineTo(w, y(0)); g.lineTo(0, y(0)); g.closePath(); g.fillStyle = a; g.globalAlpha = 0.3; g.fill(); g.globalAlpha = 1;
+    }
+    g.textBaseline = "middle"; g.textAlign = "center"; g.font = '500 9px "BLONDA Mono", monospace';
+    for (let b = 0; b < 3; b++) {
+      const x = fX(m.p[3 * b], w), yy = y(m.p[3 * b + 2]);
+      g.setLineDash([2, 3]); g.strokeStyle = mute; g.lineWidth = 1; g.beginPath(); g.moveTo(x, y(0)); g.lineTo(x, yy); g.stroke(); g.setLineDash([]);
+      g.beginPath(); g.arc(x, yy, 9, 0, 7); g.fillStyle = farg("--bg"); g.fill(); g.strokeStyle = ink; g.lineWidth = 1.2; g.stroke();
+      g.fillStyle = ink; g.fillText(String(b + 1), x, yy + 0.5);
+    }
+    g.textAlign = "left";
+  }
   // sänkningen som stapel uppifrån (0 till -18 dB)
   function ritaGr(c, db) {
     const [g, w, h] = duk(c);
     g.clearRect(0, 0, w, h);
     const ink = farg("--ink"), mute = farg("--mute"), top = 22, bot = h - 10, R = 18;
     g.fillStyle = farg("--svag"); g.fillRect(w / 2 - 5, top, 10, bot - top);
-    const d = klamp(-db, 0, R); g.fillStyle = ink; g.fillRect(w / 2 - 5, top, 10, (d / R) * (bot - top));
+    const d = klamp(Math.abs(db), 0, R); g.fillStyle = ink; g.fillRect(w / 2 - 5, top, 10, (d / R) * (bot - top));
     g.fillStyle = mute; g.font = '7.5px "BLONDA Mono", monospace'; g.textAlign = "center"; g.fillText("GR", w / 2, 8);
-    g.fillStyle = ink; g.font = '9px "BLONDA Mono", monospace'; g.fillText(d < 0.05 ? "0.0" : "-" + d.toFixed(1), w / 2, 18);
+    g.fillStyle = ink; g.font = '9px "BLONDA Mono", monospace'; g.fillText(d < 0.05 ? "0.0" : (db > 0 ? "+" : "-") + d.toFixed(1), w / 2, 18);
     g.textAlign = "left";
   }
 
@@ -531,6 +586,23 @@
     for (let i = 0; i < n; i++) { const y = Y(sp[i]); g.fillRect(i * bw + 0.5, y, Math.max(1, bw - 1), h - y); hall.spec[i] = Math.max(sp[i], hall.spec[i] - 0.25); }
     g.fillStyle = farg("--a");
     for (let i = 0; i < n; i++) { const y = Y(hall.spec[i]); if (y < h - 1) g.fillRect(i * bw + 0.5, y - 1, Math.max(1, bw - 1), 2); }
+    ritaSnitt(g, w, h, Y);
+  }
+  // hela låtens genomsnittliga spektrum som linjer: mastern, och referensen (flyttad till samma nivå, så att formen jämförs)
+  function ritaSnitt(g, w, h, Y) {
+    const ms = S.full && S.full.snitt, rs = S.ref && S.ref.state === "done" && S.ref.snitt;
+    if (!rs || !ms || ms.length !== rs.length) return;
+    const n = ms.length;
+    let d = 0, k = 0; for (let i = 8; i < n - 6; i++) if (ms[i] > -80 && rs[i] > -80) { d += ms[i] - rs[i]; k++; }
+    d = k ? d / k : 0;
+    const linje = (v, off, f, lw) => { g.beginPath(); let p = false; for (let i = 0; i < n; i++) { if (v[i] <= -90) continue; const x = ((i + 0.5) / n) * w, y = Y(v[i] + off); if (p) g.lineTo(x, y); else g.moveTo(x, y); p = true; } g.strokeStyle = f; g.lineWidth = lw; g.stroke(); };
+    linje(rs, d, farg("--bg"), 4.5); linje(rs, d, farg("--a"), 2.2);
+    linje(ms, 0, farg("--bg"), 3.5); linje(ms, 0, farg("--ink"), 1.4);
+    g.font = '8px "BLONDA Mono", monospace'; g.textBaseline = "middle"; g.textAlign = "right";
+    const t2 = "REFERENCE (LEVEL MATCHED)", t1 = "MASTER, WHOLE TRACK";
+    let x = w - 10; g.fillStyle = farg("--mute"); g.fillText(t2, x, 25); x -= g.measureText(t2).width + 6; g.fillStyle = farg("--a"); g.fillRect(x - 12, 24, 12, 2.5);
+    x -= 26; g.fillStyle = farg("--mute"); g.fillText(t1, x, 25); x -= g.measureText(t1).width + 6; g.fillStyle = farg("--ink"); g.fillRect(x - 12, 24, 12, 1.5);
+    g.textAlign = "left";
   }
   function ritaStaplar() {
     const c = $("#staplar"), [g, w, h] = duk(c);
@@ -586,11 +658,13 @@
     $("#nMom").textContent = v ? lu(v[MV.MOM]) : "\u2013"; $("#nKort").textContent = v ? lu(v[MV.KORT]) : "\u2013"; $("#nInt").textContent = v ? lu(v[MV.INT]) : "\u2013";
     $("#nTp").textContent = v ? lu(v[MV.TPMAX], "dBTP") + (v[MV.KLIPP] > 0 ? "  \u00b7  OVER" : "") : "\u2013";
     $("#nKorr").textContent = v ? (v[MV.KORR] >= 0 ? "+" : "") + v[MV.KORR].toFixed(2) : "\u2013";
-    $("#horN").textContent = S.orig ? "ORIGINAL" : "MASTER";
+    const harRef = !!(S.ref && S.ref.state === "done");
+    $("#horN").textContent = S.refHor && harRef ? "REFERENCE" : S.orig ? "ORIGINAL" : "MASTER";
+    $("#refRad").hidden = !harRef; if (harRef) $("#rInt").textContent = lu(S.ref.lufs, "LUFS") + "  \u00b7  " + lu(S.ref.tp, "dBTP");
     $("#tid").innerHTML = "";
     $("#tid").append(tidTxt(t && t.ok && v ? v[MV.LAGE] / t.fs : 0, true) + " ", el("i", "", "/ " + (t && t.ok ? tidTxt(t.n / t.fs) : "0:00")));
     $("#app").classList.toggle("spelar", !!(v && v[MV.SPELAR]));
-    document.querySelectorAll("#kedja .gr").forEach((gr) => { const db = v ? v[MV.GR + Number(gr.dataset.plats)] : 0; gr.firstChild.style.width = klamp((-db / 12) * 100, 0, 100) + "%"; });
+    document.querySelectorAll("#kedja .gr").forEach((gr) => { const db = v ? v[MV.GR + Number(gr.dataset.plats)] : 0; gr.firstChild.style.width = klamp((Math.abs(db) / 12) * 100, 0, 100) + "%"; });
   }
 
   function ritaAllt() {
@@ -598,7 +672,9 @@
     $("#vag").classList.toggle("har", ok || !!(t && t.laddar));
     $("#play").disabled = !ok; $("#exp").disabled = !ok || !!S.exporterar || !!S.autoPagar;
     $("#fmt").textContent = ok ? (t.fs / 1000).toFixed(t.fs % 1000 ? 1 : 0) + " KHZ" + (t.bits ? " \u00b7 " + t.bits + (t.flyt ? " BIT FLOAT" : " BIT") : "") + (t.ch === 1 ? " \u00b7 MONO" : "") : "";
-    document.querySelectorAll("#ab button").forEach((b) => b.classList.toggle("on", (b.dataset.v === "1") === S.orig));
+    const harRef = !!(S.ref && S.ref.state === "done"), hor = S.refHor && harRef ? 2 : S.orig ? 1 : 0;
+    document.querySelectorAll("#ab button").forEach((b) => { b.classList.toggle("on", Number(b.dataset.v) === hor); if (b.dataset.v === "2") b.hidden = !harRef; });
+    $("#ref").classList.toggle("on", !!S.ref); $("#ref").disabled = !S.tracks.some((x) => !x.err);
     $("#bits").textContent = S.bits + " BIT";
     $("#match").classList.toggle("on", S.match);
     $("#preset").disabled = !ok; $("#auto").disabled = !ok || !!S.autoPagar || !!S.exporterar;
@@ -618,17 +694,28 @@
       if (panel.m.typ === 2 && panel.bild) ritaTryck();
       if (panel.m.typ === 5 && panel.bild) ritaKlipp();
       if (panel.m.typ === 6 && panel.bild) ritaBand();
-      if (panel.grm) { const db = S.m ? S.m.v[MV.GR + panel.m.plats] : 0; grVisad = db < grVisad ? db : grVisad + (db - grVisad) * 0.25; ritaGr(panel.grm, grVisad); }
+      if (panel.m.typ === 8 && panel.bild) ritaLugn();
+      if (panel.m.typ === 9 && panel.bild) ritaDyn();
+      if (panel.grm) { const db = S.m ? S.m.v[MV.GR + panel.m.plats] : 0; grVisad = Math.abs(db) > Math.abs(grVisad) ? db : grVisad + (db - grVisad) * 0.25; ritaGr(panel.grm, grVisad); }
     }
     requestAnimationFrame(bild);
   }
 
   // ---------------------------------------------------------------------------------------- knappar och tangenter
   function spela(on) { const t = S.cur; if (!t || !t.ok) return; Bridge.send({ t: "play", on: on == null ? !(S.m && S.m.v[MV.SPELAR]) : on }); }
-  function sattOrig(o) { S.orig = o; Bridge.send({ t: "ab", orig: o }); ritaAllt(); }
+  // vad man lyssnar på: 0 = mastern, 1 = originalet, 2 = referensen
+  function sattHor(v) { S.refHor = v === 2; if (v !== 2) S.orig = v === 1; Bridge.send({ t: "ab", orig: S.orig, ref: S.refHor }); ritaAllt(); }
+  function sattOrig(o) { sattHor(o ? 1 : 0); }
+  function refMeny(vid) {
+    const rader = [{ rubrik: "COMPARE WITH A FINISHED TRACK" }];
+    S.tracks.filter((t) => !t.err).forEach((t) => rader.push({ t: t.name, s: S.ref && S.ref.id === t.id ? "CURRENT REFERENCE" : "USE AS REFERENCE", f: () => { S.ref = { id: t.id, state: "run" }; Bridge.send({ t: "ref", id: t.id }); ritaAllt(); } }));
+    if (S.ref) rader.push({ t: "NO REFERENCE", s: "REMOVE THE COMPARISON", f: () => { S.ref = null; S.refHor = false; Bridge.send({ t: "ref", id: null }); Bridge.send({ t: "ab", orig: S.orig, ref: false }); ritaAllt(); } });
+    oppnaMeny(vid, rader);
+  }
   $("#play").onclick = () => spela();
   $("#add").onclick = () => Bridge.send({ t: "add" });
-  document.querySelectorAll("#ab button").forEach((b) => (b.onclick = () => sattOrig(b.dataset.v === "1")));
+  document.querySelectorAll("#ab button").forEach((b) => (b.onclick = () => sattHor(Number(b.dataset.v))));
+  $("#ref").onclick = (e) => { e.stopPropagation(); refMeny(e.currentTarget); };
   $("#bits").onclick = () => { S.bits = S.bits === 24 ? 16 : 24; spara(); ritaAllt(); };
   $("#match").onclick = () => { S.match = !S.match; Bridge.send({ t: "match", on: S.match }); spara(); ritaAllt(); };
   $("#nolla").onclick = () => Bridge.send({ t: "reset" });
@@ -642,7 +729,8 @@
   document.addEventListener("keydown", (e) => {
     if (e.target.closest("input, textarea")) return;
     if (e.code === "Space") { e.preventDefault(); spela(); }
-    else if (e.key === "b" || e.key === "B") sattOrig(!S.orig);
+    else if (e.key === "b" || e.key === "B") sattHor(S.refHor ? 0 : S.orig ? 0 : 1);
+    else if ((e.key === "r" || e.key === "R") && S.ref && S.ref.state === "done") sattHor(S.refHor ? 0 : 2);
     else if (e.key === "Home") Bridge.send({ t: "seek", pos: 0 });
   });
   // släpp filer var som helst (webben; i Mac-appen tar appen själv emot dem)
@@ -683,7 +771,7 @@
     t.mods = sparadKedja(t.nyckel) || standardKedja();
     S.vald = Math.min(S.vald, Math.max(0, t.mods.length - 1));
     kedjaTillMotor();
-    Bridge.send({ t: "loop", a: 0, b: 0 }); Bridge.send({ t: "ab", orig: S.orig }); Bridge.send({ t: "match", on: S.match }); Bridge.send({ t: "reset" });
+    Bridge.send({ t: "loop", a: 0, b: 0 }); Bridge.send({ t: "ab", orig: S.orig, ref: S.refHor }); Bridge.send({ t: "match", on: S.match }); Bridge.send({ t: "reset" });
     ritaAllt();
   };
   Bridge.on.m = (m) => { S.m = m; };
@@ -693,6 +781,13 @@
     S.exporterar = false; ritaAllt();
     if (m.state === "done") toast("Exported " + m.namn + "  \u00b7  " + m.bits + " bit, " + m.fs / 1000 + " kHz  \u00b7  " + lu(m.lufs, "LUFS") + ", " + lu(m.tp, "dBTP"), 9000);
     else if (m.state === "fel") toast("Export failed: " + (m.fel || ""));   // "avbrutet" (man stängde spara-rutan) säger inget
+  };
+  Bridge.on.ref = (m) => {
+    if (m.state === "none" || !S.ref || m.id !== S.ref.id) return;
+    if (m.state === "run") { S.ref.state = "run"; ritaAllt(); return; }
+    if (m.state === "fel") { S.ref.state = "fel"; S.refHor = false; toast("Reference: " + (m.fel || "could not be read")); ritaAllt(); return; }
+    S.ref = { id: m.id, state: "done", lufs: m.lufs, tp: m.tp, snitt: m.snitt };
+    ritaAllt();
   };
   Bridge.on.auto = (m) => {
     if (m.state === "run") { S.autoP = m.p; $("#auto").textContent = "AUTO " + Math.round(m.p * 100) + " %"; return; }

@@ -6,9 +6,13 @@
 //   KLIPP – clipper (hård till mjuk), fyra gångers översampling så att övertonerna inte viks ner som falska toner
 //   BAND  – flerbandskompressor: tre band (Linkwitz-Riley, 24 dB/oktav), egen tröskel och nivå per band
 //   VÄRME – mättnad (rörlik, jämna och udda övertoner), fyra gångers översampling
+//   LUGN  – hittar själv frekvenser som sticker ut ur klangen (resonanser, vasshet) och dämpar just dem, medan de sticker ut
+//   DYN   – dynamisk EQ: tre klockor som sänker eller höjer först när nivån i bandet går över tröskeln
+//   ESS   – de-esser: sänker diskanten (hög hylla) när den blir för stark
 // Alla räknar i dubbel precision. Rattarna glider mjukt till sina nya värden.
 #pragma once
 #include <cstdio>
+#include <memory>
 #include <string>
 #include <vector>
 #include "filter.h"
@@ -17,7 +21,7 @@
 namespace blonda { namespace master {
 
 constexpr int kMaxParam = 16;
-enum Typ { kTom = 0, kTon = 1, kTryck = 2, kBredd = 3, kTak = 4, kKlipp = 5, kBand = 6, kVarme = 7, kAntalTyper = 8 };
+enum Typ { kTom = 0, kTon = 1, kTryck = 2, kBredd = 3, kTak = 4, kKlipp = 5, kBand = 6, kVarme = 7, kLugn = 8, kDyn = 9, kEss = 10, kAntalTyper = 11 };
 
 struct ParamDef { const char* id; const char* namn; double min, max, std; const char* enhet; int log; };
 struct PluggDef { const char* id; const char* namn; const char* vad; int antal; ParamDef p[kMaxParam]; };
@@ -52,6 +56,17 @@ inline const PluggDef& pluggDef(int typ) {
             {"mix", "MIX", 0, 100, 100, "%", 0}}},
         {"varme", "VARME", "SATURATION", 3, {   // gränssnittet skriver namnet med Ä (se NAMN i ui/app.js); här bara ASCII
             {"in", "DRIVE", 0, 24, 0, "dB", 0}, {"mix", "MIX", 0, 100, 100, "%", 0}, {"ut", "OUTPUT", -12, 6, 0, "dB", 0}}},
+        {"lugn", "LUGN", "RESONANCE", 8, {
+            {"djup", "DEPTH", 0, 100, 0, "%", 0}, {"skarp", "SHARPNESS", 0, 100, 50, "%", 0}, {"urval", "SELECTIVITY", 0, 12, 4, "dB", 0},
+            {"fart", "SPEED", 0, 100, 50, "%", 0}, {"lag", "FROM", 20, 2000, 200, "Hz", 1}, {"hog", "TO", 1000, 20000, 16000, "Hz", 1},
+            {"mix", "MIX", 0, 100, 100, "%", 0}, {"delta", "DELTA", 0, 1, 0, "", 0}}},
+        {"dyn", "DYN", "DYNAMIC EQ", 12, {
+            {"f1", "FREQ 1", 40, 1000, 250, "Hz", 1}, {"t1", "THR 1", -60, 0, -24, "dB", 0}, {"r1", "RANGE 1", -12, 12, 0, "dB", 0},
+            {"f2", "FREQ 2", 200, 8000, 2500, "Hz", 1}, {"t2", "THR 2", -60, 0, -24, "dB", 0}, {"r2", "RANGE 2", -12, 12, 0, "dB", 0},
+            {"f3", "FREQ 3", 1000, 16000, 7000, "Hz", 1}, {"t3", "THR 3", -60, 0, -24, "dB", 0}, {"r3", "RANGE 3", -12, 12, 0, "dB", 0},
+            {"q", "Q", 0.5, 8, 2, "", 1}, {"att", "ATTACK", 1, 100, 10, "ms", 1}, {"rel", "RELEASE", 20, 1000, 120, "ms", 1}}},
+        {"ess", "ESS", "DE-ESSER", 3, {
+            {"f", "FREQ", 3000, 12000, 6500, "Hz", 1}, {"thr", "THRESHOLD", -60, 0, 0, "dB", 0}, {"max", "RANGE", 0, 18, 8, "dB", 0}}},
     };
     return defs[typ >= 0 && typ < kAntalTyper ? typ : 0];
 }
@@ -521,6 +536,248 @@ private:
     Koeff lp1, hp1, lp2, hp2;
     Biquad bq[24];
     double eff[3] = {0, 0, 0}, gr[3] = {0, 0, 0}, krms[3] = {0, 0, 0}, linNu[3] = {1, 1, 1};
+};
+
+// ---------------------------------------------------------------------------------------- LUGN
+// Resonansdämpare. Ljudet delas i korta, överlappande bitar som räknas om till spektrum (FFT). För varje
+// frekvens jämförs nivån med klangen runt omkring (ett glidande medel över frekvensen): det som sticker upp
+// mer än SELECTIVITY dämpas, mer ju mer det sticker ut. Nivåerna jämnas först över tiden, så att ihållande
+// resonanser fångas medan brus och snabba anslag lämnas i fred.
+// Bara det som tas bort räknas fram och läggs till det fördröjda originalet: utan dämpning är ljudet exakt orört.
+// Fördröjning: en FFT-längd (2048 sampel vid 44,1/48 kHz).
+class Lugn {
+public:
+    static constexpr int kVisa = 96;       // band i bilden: 20 Hz – 20 kHz logaritmiskt, som spektrumet
+    void forbered(double fs_) {
+        fs = fs_;
+        N = fs <= 50000 ? 2048 : fs <= 100000 ? 4096 : 8192; H = N / 4;
+        fft.reset(new Fft(N));
+        const size_t n = (size_t)N;
+        for (auto* v : {&inL, &inR, &torrL, &torrR}) v->assign(n, 0.0);
+        for (auto* v : {&olaL, &olaR}) v->assign(2 * n, 0.0);
+        for (auto* v : {&reL, &imL, &reR, &imR, &fon}) v->assign(n, 0.0f);
+        for (auto* v : {&eff, &db, &cum, &st, &gdb}) v->assign(n / 2 + 1, 0.0);
+        for (int i = 0; i < N; ++i) fon[(size_t)i] = (float)(0.5 - 0.5 * std::cos(2 * kPi * i / N));
+        gk = 1.0 - std::exp(-kDel / (fs * 0.02));
+        forst = true;
+        nolla();
+    }
+    void nolla() {
+        for (auto* v : {&inL, &inR, &torrL, &torrR, &olaL, &olaR}) std::fill(v->begin(), v->end(), 0.0);
+        std::fill(eff.begin(), eff.end(), 0.0); std::fill(st.begin(), st.end(), 0.0);
+        pos = 0; tid = 0; raknare = 0; grMin = 0; grNu = 0;
+        for (float& v : visa) v = 0;
+    }
+    int latens() const { return N; }
+    void kor(double* l, double* r, int n, const double* p, bool aktiv) {
+        for (int i = 0; i < n; i += kDel) {
+            const double m0 = aktiv ? p[0] : 0.0;
+            if (forst) { g[0].satt(m0); g[6].satt(p[6]); forst = false; } else { g[0].steg(m0, gk); g[6].steg(p[6], gk); }
+            djup = g[0].v * 0.01; skarp = p[1] * 0.01; urval = p[2]; fart = p[3] * 0.01; fLag = p[4]; fHog = std::max(p[5], p[4] * 1.5);
+            const double mix = g[6].v * 0.01; const bool delta = p[7] > 0.5;
+            const int m = std::min(kDel, n - i);
+            for (int j = i; j < i + m; ++j) {
+                inL[(size_t)pos] = l[j]; inR[(size_t)pos] = r[j];
+                const double tl = torrL[(size_t)pos], tr = torrR[(size_t)pos];   // originalet för N sampel sedan
+                torrL[(size_t)pos] = l[j]; torrR[(size_t)pos] = r[j];
+                pos = pos + 1 == N ? 0 : pos + 1;
+                ++tid;
+                if (++raknare >= H) { raknare = 0; ruta(); }
+                // det som räknats fram för tiden (tid - N): klart nu, läses och nollas
+                const size_t o = (size_t)((tid - 1) & (2 * (long long)N - 1));   // platsen för tiden tid - 1 - N + N ... se ruta()
+                const double dl = olaL[o], dr = olaR[o];
+                olaL[o] = 0; olaR[o] = 0;
+                if (delta) { l[j] = -dl; r[j] = -dr; }                            // DELTA: lyssna på det som tas bort
+                else { l[j] = tl + mix * dl; r[j] = tr + mix * dr; }
+            }
+        }
+    }
+    double tagGr() { const double v = grMin; grMin = grNu; return v; }
+    const float* bild() const { return visa; }
+private:
+    // en ruta: de senaste N samplen -> spektrum -> dämpning -> det borttagna tillbaka till tid
+    void ruta() {
+        const size_t n = (size_t)N; const int half = N / 2;
+        for (int i = 0; i < N; ++i) {
+            const size_t k = (size_t)((pos + i) % N);   // äldst först
+            reL[(size_t)i] = (float)(inL[k] * fon[(size_t)i]); imL[(size_t)i] = 0;
+            reR[(size_t)i] = (float)(inR[k] * fon[(size_t)i]); imR[(size_t)i] = 0;
+        }
+        fft->kor(reL.data(), imL.data()); fft->kor(reR.data(), imR.data());
+        // nivån per frekvens, jämnad över tiden (ihållande toner blir kvar, brusets hopp jämnas ut)
+        const double rutaSek = (double)H / fs;
+        const double kEff = 1.0 - std::exp(-rutaSek / (0.08 - 0.06 * fart));           // 80 ms (långsam) till 20 ms (snabb)
+        const double kSlapp = 1.0 - std::exp(-rutaSek / (0.40 - 0.37 * fart));         // släpper på 400 ms till 30 ms
+        cum[0] = 0;
+        for (int k = 1; k < half; ++k) {
+            const double a = (double)reL[(size_t)k] * reL[(size_t)k] + (double)imL[(size_t)k] * imL[(size_t)k];
+            const double b = (double)reR[(size_t)k] * reR[(size_t)k] + (double)imR[(size_t)k] * imR[(size_t)k];
+            eff[(size_t)k] += kEff * (std::max(a, b) - eff[(size_t)k]);
+            db[(size_t)k] = 10.0 * std::log10(eff[(size_t)k] + 1e-20);
+            cum[(size_t)k] = cum[(size_t)k - 1] + db[(size_t)k];
+        }
+        // klangen runt omkring: medel över ett stycke av frekvensaxeln (1 oktav vid SHARPNESS 0, 1/6 oktav vid 100)
+        const double q = std::pow(2.0, 0.5 * (1.0 - skarp * (5.0 / 6.0)));
+        const double maxRed = 18.0 * djup;
+        const double binHz = fs / N;
+        double minst = 0;
+        for (int k = 1; k < half; ++k) {
+            double mal = 0;
+            const double f = k * binHz;
+            if (djup > 1e-6 && db[(size_t)k] > -150.0 && f > fLag * 0.7 && f < fHog * 1.4) {
+                const int lo = std::max(1, (int)(k / q)), hi = std::min(half - 1, (int)(k * q) + 1);
+                const double omg = (cum[(size_t)hi] - cum[(size_t)lo - 1]) / (hi - lo + 1);
+                const double over = db[(size_t)k] - omg - urval;
+                if (over > 0) {
+                    // mjuka kanter på frekvensområdet (en halv oktav)
+                    double v = 1.0;
+                    if (f < fLag) v = std::max(0.0, 1.0 - std::log2(fLag / f) * 2.0); else if (f > fHog) v = std::max(0.0, 1.0 - std::log2(f / fHog) * 2.0);
+                    mal = -std::min(maxRed, over * djup * 1.5) * v;
+                }
+            }
+            double& s = st[(size_t)k];
+            s += (mal < s ? 0.6 : kSlapp) * (mal - s);
+            if (s > -1e-4) s = 0;
+        }
+        st[0] = 0; st[(size_t)half] = 0;
+        // lite utjämning över frekvensen, så att dämpningen inte blir taggig
+        for (int k = 1; k < half; ++k) { gdb[(size_t)k] = 0.25 * st[(size_t)k - 1] + 0.5 * st[(size_t)k] + 0.25 * st[(size_t)k + 1]; if (gdb[(size_t)k] < minst) minst = gdb[(size_t)k]; }
+        grNu = minst; if (minst < grMin) grMin = minst;
+        // bilden: största dämpningen per band
+        for (int b = 0; b < kVisa; ++b) {
+            const double f0 = 20.0 * std::pow(1000.0, (double)b / kVisa), f1 = 20.0 * std::pow(1000.0, (double)(b + 1) / kVisa);
+            int i0 = std::max(1, (int)(f0 / binHz)), i1 = std::min(half - 1, std::max(i0, (int)(f1 / binHz)));
+            double v = 0; for (int k = i0; k <= i1; ++k) v = std::min(v, gdb[(size_t)k]);
+            visa[b] = (float)v;
+        }
+        if (minst > -1e-4) return;   // inget att ta bort i den här rutan
+        // det borttagna: spektrum gånger (förstärkning - 1), tillbaka till tid
+        reL[0] = imL[0] = reR[0] = imR[0] = 0;
+        reL[(size_t)half] = imL[(size_t)half] = reR[(size_t)half] = imR[(size_t)half] = 0;
+        for (int k = 1; k < half; ++k) {
+            const float gm = (float)(std::pow(10.0, gdb[(size_t)k] / 20.0) - 1.0);
+            const size_t a = (size_t)k, b = n - (size_t)k;
+            reL[a] *= gm; imL[a] *= gm; reL[b] *= gm; imL[b] *= gm;
+            reR[a] *= gm; imR[a] *= gm; reR[b] *= gm; imR[b] *= gm;
+        }
+        // omvänd FFT = framåt-FFT av det konjugerade, konjugerat, delat med N
+        for (size_t i = 0; i < n; ++i) { imL[i] = -imL[i]; imR[i] = -imR[i]; }
+        fft->kor(reL.data(), imL.data()); fft->kor(reR.data(), imR.data());
+        // fönster igen och lägg ihop med de andra rutorna (fyra överlappar; Hann i kvadrat summerar då till 1,5)
+        const double skala = 1.0 / (1.5 * N);
+        const long long start = tid - N;   // rutans första sampel hör till tiden tid - N
+        for (int i = 0; i < N; ++i) {
+            // tiden start + i läses i kor() när tid - 1 == start + i + N, alltså på platsen (start + i + N) mod 2N
+            const size_t o = (size_t)((start + i + N) & (2 * (long long)N - 1));
+            olaL[o] += reL[(size_t)i] * fon[(size_t)i] * skala; olaR[o] += reR[(size_t)i] * fon[(size_t)i] * skala;
+        }
+    }
+    double fs = 48000, gk = 0.03, djup = 0, skarp = 0.5, urval = 4, fart = 0.5, fLag = 200, fHog = 16000, grMin = 0, grNu = 0;
+    int N = 2048, H = 512, pos = 0, raknare = 0;
+    long long tid = 0;
+    bool forst = true;
+    Glid g[8];
+    std::unique_ptr<Fft> fft;
+    std::vector<double> inL, inR, torrL, torrR, olaL, olaR, eff, db, cum, st, gdb;
+    std::vector<float> reL, imL, reR, imR, fon;
+    float visa[kVisa] = {};
+};
+
+// ---------------------------------------------------------------------------------------- DYN
+// Dynamisk EQ: tre klockor (matchade, som i TON). Varje klocka lyssnar på sitt eget band och rör sig först
+// när nivån där går över tröskeln: RANGE under noll sänker, över noll höjer. Full RANGE nås 12 dB över tröskeln.
+class Dyn {
+public:
+    static constexpr int kVisa = 96;
+    void forbered(double fs_) { fs = fs_; gk = 1.0 - std::exp(-kDel / (fs * 0.02)); kRms = 1.0 - std::exp(-1.0 / (fs * 0.008)); forst = true; nolla(); }
+    void nolla() { for (auto& b : det) b.nolla(); for (auto& b : flt) b.nolla(); for (int i = 0; i < 3; ++i) { eff[i] = 0; nu[i] = 0; k[i] = Koeff {}; } storst = 0; }
+    void kor(double* l, double* r, int n, const double* p) {
+        for (int i = 0; i < n; i += kDel) {
+            for (int q = 0; q < 12; ++q) { if (forst) g[q].satt(p[q]); else g[q].steg(p[q], gk); }
+            forst = false;
+            const double Q = g[9].v;
+            const double ka = 1.0 - std::exp(-1.0 / (fs * 0.001 * std::max(0.5, g[10].v))), kr = 1.0 - std::exp(-1.0 / (fs * 0.001 * std::max(5.0, g[11].v)));
+            Koeff bp[3];
+            for (int b = 0; b < 3; ++b) {   // bandpass för lyssningen (0 dB i toppen)
+                const double w = 2 * kPi * klampF(g[3 * b].v, fs) / fs, al = std::sin(w) / (2 * Q);
+                bp[b] = normera(al, 0, -al, 1 + al, -2 * std::cos(w), 1 - al);
+            }
+            const int m = std::min(kDel, n - i);
+            for (int j = i; j < i + m; ++j) {
+                double a = l[j], c = r[j];
+                for (int b = 0; b < 3; ++b) {
+                    const double da = det[2 * b].tick(bp[b], l[j]), dc = det[2 * b + 1].tick(bp[b], r[j]);
+                    eff[b] += kRms * (std::max(da * da, dc * dc) - eff[b]);
+                    const double niva = eff[b] > 1e-12 ? 10.0 * std::log10(eff[b]) : -120.0;
+                    const double mal = std::min(1.0, std::max(0.0, (niva - g[3 * b + 1].v) / 12.0)) * g[3 * b + 2].v;
+                    // "attack" = på väg bort från noll, "release" = tillbaka mot noll
+                    nu[b] += (std::abs(mal) > std::abs(nu[b]) ? ka : kr) * (mal - nu[b]);
+                    a = flt[2 * b].tick(k[b], a); c = flt[2 * b + 1].tick(k[b], c);
+                }
+                l[j] = a; r[j] = c;
+            }
+            for (int b = 0; b < 3; ++b) {   // klockorna ställs om en gång per delblock
+                if (std::abs(nu[b]) < 1e-3) nu[b] = 0;
+                k[b] = klocka(fs, g[3 * b].v, nu[b], Q);
+                if (std::abs(nu[b]) > std::abs(storst)) storst = nu[b];
+            }
+        }
+    }
+    // största rörelsen (dB, med tecken) sedan förra anropet
+    double tagGr() { const double v = storst; storst = 0; return v; }
+    // kurvan just nu (dB) i 96 band
+    void bild(float* ut) const {
+        for (int b = 0; b < kVisa; ++b) {
+            const double f = 20.0 * std::pow(1000.0, (b + 0.5) / kVisa);
+            double d = 0; for (int q = 0; q < 3; ++q) d += lin2db(magn(k[q], std::min(f, fs * 0.49), fs));
+            ut[b] = (float)d;
+        }
+    }
+private:
+    double fs = 48000, gk = 0.03, kRms = 0.001, storst = 0;
+    bool forst = true;
+    Glid g[12];
+    Biquad det[6], flt[6];
+    Koeff k[3];
+    double eff[3] = {0, 0, 0}, nu[3] = {0, 0, 0};
+};
+
+// ---------------------------------------------------------------------------------------- ESS
+// De-esser: diskanten över FREQ mäts (sidokedja, 24 dB/oktav), och när den går över tröskeln sänks en hög hylla
+// vid samma frekvens, högst RANGE dB. I vila står hyllan på 0 dB och ljudet är orört.
+class Ess {
+public:
+    void forbered(double fs_) { fs = fs_; gk = 1.0 - std::exp(-kDel / (fs * 0.02)); kRms = 1.0 - std::exp(-1.0 / (fs * 0.002)); ka = 1.0 - std::exp(-1.0 / (fs * 0.001)); kr = 1.0 - std::exp(-1.0 / (fs * 0.05)); forst = true; nolla(); }
+    void nolla() { for (auto& b : hp) b.nolla(); hy[0].nolla(); hy[1].nolla(); eff = 0; gr = 0; grMin = 0; kh = Koeff {}; }
+    void kor(double* l, double* r, int n, const double* p) {
+        for (int i = 0; i < n; i += kDel) {
+            bool x = forst;
+            for (int q = 0; q < 3; ++q) { if (forst) g[q].satt(p[q]); else if (g[q].steg(p[q], gk) && q == 0) x = true; }
+            forst = false;
+            if (x) k = hogpass(fs, g[0].v);
+            const double thr = g[1].v, max = g[2].v;
+            const bool pa = thr < -0.05 && max > 0.05;
+            const int m = std::min(kDel, n - i);
+            for (int j = i; j < i + m; ++j) {
+                const double a = hp[1].tick(k, hp[0].tick(k, l[j])), c = hp[3].tick(k, hp[2].tick(k, r[j]));
+                eff += kRms * (std::max(a * a, c * c) - eff);
+                const double niva = eff > 1e-12 ? 10.0 * std::log10(eff) : -120.0;
+                const double mal = pa ? -std::min(max, std::max(0.0, niva - thr) * 0.75) : 0.0;   // 4:1
+                gr += (mal < gr ? ka : kr) * (mal - gr);
+                if (gr > -1e-4) gr = 0;
+                if (gr < grMin) grMin = gr;
+                l[j] = hy[0].tick(kh, l[j]); r[j] = hy[1].tick(kh, r[j]);
+            }
+            kh = gr < 0 ? hogHylla(fs, g[0].v, gr) : Koeff {};   // hyllan ställs om en gång per delblock
+        }
+    }
+    double tagGr() { const double v = grMin; grMin = gr; return v; }
+private:
+    double fs = 48000, gk = 0.03, kRms = 0.01, ka = 0.1, kr = 0.001, eff = 0, gr = 0, grMin = 0;
+    bool forst = true;
+    Glid g[3];
+    Koeff k, kh;
+    Biquad hp[4], hy[2];
 };
 
 }}  // namespace

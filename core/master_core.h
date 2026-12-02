@@ -26,7 +26,7 @@ public:
 
     void forbered(double fs_) {
         fs = fs_;
-        for (auto& s : pl) { s.ton.forbered(fs); s.tryck.forbered(fs); s.bredd.forbered(fs); s.tak.forbered(fs); s.klipp.forbered(fs); s.band.forbered(fs); s.varme.forbered(fs); s.aktivTyp = s.typ.load(); s.vat.satt(s.pa.load() ? 1.0 : 0.0); }
+        for (auto& s : pl) { s.ton.forbered(fs); s.tryck.forbered(fs); s.bredd.forbered(fs); s.tak.forbered(fs); s.klipp.forbered(fs); s.band.forbered(fs); s.varme.forbered(fs); s.lugn.forbered(fs); s.dyn.forbered(fs); s.ess.forbered(fs); s.aktivTyp = s.typ.load(); s.vat.satt(s.pa.load() ? 1.0 : 0.0); }
         mat.forbered(fs); lsTorr.forbered(fs); lsMaster.forbered(fs);
         vk = 1.0 - std::exp(-kDel / (fs * 0.008));
         mk = 1.0 - std::exp(-(double)kBlock / (fs * 0.8));
@@ -37,10 +37,10 @@ public:
 
     // tömmer filter, fördröjningar och mätare (t.ex. vid ny låt eller före en rendering)
     void nollaLjud() {
-        for (auto& s : pl) { s.ton.nolla(); s.tryck.nolla(); s.bredd.nolla(); s.tak.nolla(); s.klipp.nolla(); s.band.nolla(); s.varme.nolla(); }
+        for (auto& s : pl) { s.ton.nolla(); s.tryck.nolla(); s.bredd.nolla(); s.tak.nolla(); s.klipp.nolla(); s.band.nolla(); s.varme.nolla(); s.lugn.nolla(); s.dyn.nolla(); s.ess.nolla(); }
         std::fill(torr.begin(), torr.end(), 0.0); tw = 0;
         mat.nolla(); lsTorr.nolla(); lsMaster.nolla();
-        gA = gB = 1.0;
+        gA = gB = gR = 1.0;
     }
     void nollaMatare() { nollaM.store(true); }
 
@@ -77,13 +77,19 @@ public:
     }
     int platsPa(int lageIKedjan) const { return (int)((ordning.load() >> (3 * (lageIKedjan & 7))) & 7); }
     void lyssnaOriginal(bool on) { original.store(on); }
+    // referenslåt: en färdig låt att jämföra med (samma samplingsfrekvens som låten; pekarna ägs av den som anropar).
+    // Den spelas från samma ställe som låten (går runt om den är kortare) och går aldrig genom kedjan.
+    void sattReferens(const float* l, const float* r, long long n) { refN = 0; refL = l; refR = r ? r : l; refN = (l && n > 0) ? n : 0; }
+    void lyssnaReferens(bool on) { referens.store(on); }
+    // referensens nivå vid lika ljudstyrka (dB, högst 0): sätts av den som känner allas ljudstyrka
+    void sattRefNiva(double db) { refDb.store(std::min(0.0, std::max(-30.0, db))); }
     // match: originalet och mastern spelas lika starkt vid A/B (påverkar aldrig export eller mätare).
     // skillnad = masterns integrerade ljudstyrka minus originalets (LU). NaN = uppskatta medan det spelar.
     void sattMatch(bool on) { match.store(on); }
     void sattMatchSkillnad(double lu) { matchLu.store(lu); }
     int latens() const {
         int d = 0;
-        for (const auto& s : pl) { const int t = s.typ.load(); d += t == kTak ? s.tak.latens() : t == kKlipp ? s.klipp.latens() : t == kVarme ? s.varme.latens() : 0; }
+        for (const auto& s : pl) { const int t = s.typ.load(); d += t == kTak ? s.tak.latens() : t == kKlipp ? s.klipp.latens() : t == kVarme ? s.varme.latens() : t == kLugn ? s.lugn.latens() : 0; }
         return d;
     }
 
@@ -107,9 +113,14 @@ public:
             long long p = start;
             const bool sp = spelar.load() && ljN > 0;
             const long long a = slA.load(), b = slB.load();
+            const bool ref = referens.load() && refN > 0;
             for (int i = 0; i < m; ++i) {
-                if (sp && p < ljN) { xl[i] = ljL[p]; xr[i] = ljR[p]; ++p; if (b > a && p >= b) p = a; }
-                else { xl[i] = 0; xr[i] = 0; }
+                if (sp && p < ljN) {
+                    xl[i] = ljL[p]; xr[i] = ljR[p];
+                    if (ref) { const long long q = p % refN; rl[i] = refL[q]; rr[i] = refR[q]; }
+                    ++p; if (b > a && p >= b) p = a;
+                }
+                else { xl[i] = 0; xr[i] = 0; rl[i] = 0; rr[i] = 0; }
             }
             if (sp) {
                 // har någon sökt under tiden gäller det nya läget (bytet misslyckas då med flit)
@@ -139,15 +150,16 @@ public:
                 if (skillnad > 0) malA = db2lin(-skillnad); else malB = db2lin(skillnad);
             }
             gA += mk * (malA - gA); gB += mk * (malB - gB);
-            const double g = orig ? gB : gA;
-            const double* hl = orig ? dl : xl; const double* hr = orig ? dr : xr;
+            gR += mk * ((match.load() ? db2lin(refDb.load()) : 1.0) - gR);
+            const double g = ref ? gR : orig ? gB : gA;
+            const double* hl = ref ? rl : orig ? dl : xl; const double* hr = ref ? rr : orig ? dr : xr;
             for (int i = 0; i < m; ++i) {
                 mat.tick(hl[i], hr[i]);
                 ul[gjort + i] = (float)(hl[i] * g); ur[gjort + i] = (float)(hr[i] * g);
             }
             gjort += m;
         }
-        publicera(lin2db(original.load() ? gB : gA));
+        publicera(lin2db(referens.load() && refN > 0 ? gR : original.load() ? gB : gA));
     }
 
     // ------------------------------------------------------------------ utanför realtid: kedjan på givet ljud
@@ -167,6 +179,14 @@ public:
         }
     }
 
+    // det som en plugg gör just nu, per frekvens (dB i 96 band, 20 Hz – 20 kHz): LUGN:s dämpning, DYN:s kurva. Annars nollor.
+    void bild(int plats, float* ut) const {
+        for (int b = 0; b < Lugn::kVisa; ++b) ut[b] = 0;
+        if (plats < 0 || plats >= kPlatser) return;
+        const Plats& s = pl[plats];
+        if (s.aktivTyp == kLugn) { const float* v = s.lugn.bild(); for (int b = 0; b < Lugn::kVisa; ++b) ut[b] = v[b]; }
+        else if (s.aktivTyp == kDyn && s.pa.load()) s.dyn.bild(ut);
+    }
     void matvarden(double* ut) const { for (int i = 0; i < mAntal; ++i) ut[i] = mv[i].load(); }
     Matare mat;
 
@@ -177,7 +197,7 @@ private:
         std::atomic<double> p[kMaxParam];
         int aktivTyp = 0;
         Glid vat;            // 0 = förbi, 1 = på (glider, så att av/på inte knäpper)
-        Ton ton; Tryck tryck; Bredd bredd; Tak tak; Klipp klipp; Band band; Varme varme;
+        Ton ton; Tryck tryck; Bredd bredd; Tak tak; Klipp klipp; Band band; Varme varme; Lugn lugn; Dyn dyn; Ess ess;
     };
     static uint32_t standardOrdning() { uint32_t o = 0; for (int i = 0; i < kPlatser; ++i) o |= (uint32_t)i << (3 * i); return o; }
 
@@ -190,6 +210,7 @@ private:
                 s.aktivTyp = t;
                 if (t == kTon) s.ton.forbered(fs); else if (t == kTryck) s.tryck.forbered(fs); else if (t == kBredd) s.bredd.forbered(fs); else if (t == kTak) s.tak.forbered(fs);
                 else if (t == kKlipp) s.klipp.forbered(fs); else if (t == kBand) s.band.forbered(fs); else if (t == kVarme) s.varme.forbered(fs);
+                else if (t == kLugn) s.lugn.forbered(fs); else if (t == kDyn) s.dyn.forbered(fs); else if (t == kEss) s.ess.forbered(fs);
                 s.vat.satt(s.pa.load() ? 1.0 : 0.0);
             }
             if (t == kTom) continue;
@@ -199,9 +220,10 @@ private:
             if (t == kTak) { s.tak.kor(l, r, n, p, on); continue; }
             if (t == kKlipp) { s.klipp.kor(l, r, n, p, on); continue; }
             if (t == kVarme) { s.varme.kor(l, r, n, p, on); continue; }
+            if (t == kLugn) { s.lugn.kor(l, r, n, p, on); continue; }
             if (!on && s.vat.v <= 0.0) { s.vat.mal = 0.0; continue; }
             for (int i = 0; i < n; ++i) { yl[i] = l[i]; yr[i] = r[i]; }
-            if (t == kTon) s.ton.kor(yl, yr, n, p); else if (t == kTryck) s.tryck.kor(yl, yr, n, p); else if (t == kBand) s.band.kor(yl, yr, n, p); else s.bredd.kor(yl, yr, n, p);
+            if (t == kTon) s.ton.kor(yl, yr, n, p); else if (t == kTryck) s.tryck.kor(yl, yr, n, p); else if (t == kBand) s.band.kor(yl, yr, n, p); else if (t == kDyn) s.dyn.kor(yl, yr, n, p); else if (t == kEss) s.ess.kor(yl, yr, n, p); else s.bredd.kor(yl, yr, n, p);
             for (int i = 0; i < n; i += kDel) {
                 double w = s.vat.v;
                 s.vat.steg(on ? 1.0 : 0.0, vk);
@@ -210,7 +232,7 @@ private:
                 const double steg = (s.vat.v - w) / (e - i);     // övergången glider sampel för sampel
                 for (int j = i; j < e; ++j) { w += steg; l[j] += w * (yl[j] - l[j]); r[j] += w * (yr[j] - r[j]); }
             }
-            if (!on && s.vat.v <= 0.0) { if (t == kTon) s.ton.nolla(); else if (t == kTryck) s.tryck.nolla(); else if (t == kBand) s.band.nolla(); else s.bredd.nolla(); }
+            if (!on && s.vat.v <= 0.0) { if (t == kTon) s.ton.nolla(); else if (t == kTryck) s.tryck.nolla(); else if (t == kBand) s.band.nolla(); else if (t == kDyn) s.dyn.nolla(); else if (t == kEss) s.ess.nolla(); else s.bredd.nolla(); }
         }
     }
 
@@ -225,22 +247,25 @@ private:
             double g = 0;
             if (s.aktivTyp == kTryck) g = s.pa.load() ? s.tryck.tagGr() : 0.0; else if (s.aktivTyp == kTak) g = s.tak.tagGr();
             else if (s.aktivTyp == kKlipp) g = s.klipp.tagGr(); else if (s.aktivTyp == kBand) g = s.pa.load() ? s.band.tagGr() : 0.0;
+            else if (s.aktivTyp == kLugn) g = s.lugn.tagGr(); else if (s.aktivTyp == kDyn) g = s.pa.load() ? s.dyn.tagGr() : 0.0; else if (s.aktivTyp == kEss) g = s.pa.load() ? s.ess.tagGr() : 0.0;
             mv[mGr + i].store(g);
         }
     }
 
-    static constexpr int kTorr = 16384;   // räcker för åtta pluggar med fördröjning, också vid 192 kHz
+    static constexpr int kTorr = 65536;   // räcker för åtta pluggar med fördröjning, också vid 192 kHz (LUGN: 8192 sampel där)
     double fs = 48000;
     Plats pl[kPlatser];
     std::atomic<uint32_t> ordning {0};
     const float* ljL = nullptr; const float* ljR = nullptr; long long ljN = 0;
     std::atomic<long long> lage {0}, slA {0}, slB {0};
-    std::atomic<bool> spelar {false}, slut {false}, original {false}, match {false}, nollaM {false};
+    std::atomic<bool> spelar {false}, slut {false}, original {false}, referens {false}, match {false}, nollaM {false};
+    const float* refL = nullptr; const float* refR = nullptr; long long refN = 0;
+    std::atomic<double> refDb {0.0};
     std::atomic<double> matchLu {std::numeric_limits<double>::quiet_NaN()};
-    double xl[kBlock], xr[kBlock], yl[kBlock], yr[kBlock], dl[kBlock], dr[kBlock];
+    double xl[kBlock], xr[kBlock], yl[kBlock], yr[kBlock], dl[kBlock], dr[kBlock], rl[kBlock], rr[kBlock];
     std::vector<double> torr; int tw = 0;
     Ljudstyrka lsTorr, lsMaster;
-    double vk = 0.1, mk = 0.01, gA = 1, gB = 1;
+    double vk = 0.1, mk = 0.01, gA = 1, gB = 1, gR = 1;
     std::atomic<double> mv[mAntal];
 };
 
@@ -252,7 +277,7 @@ public:
     Motor m;
     void start(const float* l, const float* r, long long n, float* utL, float* utR) {
         il = l; ir = r ? r : l; N = n; ul = utL; ur = utR; i = 0; lat = m.latens();
-        tb = nullptr; tw = 0;
+        tb = nullptr; tw = 0; snittPa = false;
         m.nollaLjud();
     }
     // bearbetar högst 'max' sampel; ger hur många som är klara av totalt()
@@ -286,11 +311,16 @@ public:
     // vågformens översikt av det som kommer ut: min och max per kolumn (mono), W kolumner i buf (2*W värden).
     // Anropas efter start(); buf ägs av den som anropar.
     void sattToppar(float* buf, int W) { tb = buf; tw = buf ? W : 0; for (int k = 0; k < tw; ++k) { tb[2 * k] = 1.0f; tb[2 * k + 1] = -1.0f; } }
+    // låtens genomsnittliga spektrum (hela låten), i samma 96 band och med samma skala som spektrumet på skärmen.
+    // Slås på efter start(); läses med snitt() när körningen är klar.
+    void sattSnitt(bool on) { snittPa = on; snittN = 0; snittR = 0; for (double& v : snittE) v = 0; }
+    void snitt(float* ut) const { for (int b = 0; b < Matare::kBand; ++b) ut[b] = (float)(snittN ? Matare::bandDb(snittE[b] / snittN, b) : kTyst); }
     long long totalt() const { return N + lat; }
     bool klar() const { return i >= totalt(); }
 private:
     void ut(long long pos, const float* sl, const float* sr, int c) {
         if (ul) for (int k = 0; k < c; ++k) { ul[pos + k] = sl[k]; ur[pos + k] = sr[k]; }
+        if (snittPa) { snittR += c; if (snittR >= Matare::kFft / 2) { snittR = 0; double e[Matare::kBand]; m.mat.rutaBand(e); for (int b = 0; b < Matare::kBand; ++b) snittE[b] += e[b]; ++snittN; } }
         if (tw > 0) for (int k = 0; k < c; ++k) {
             const int x = (int)std::min<long long>(tw - 1, (pos + k) * tw / std::max(1LL, N));
             const float v = 0.5f * (sl[k] + sr[k]);
@@ -299,6 +329,7 @@ private:
         }
     }
     float* tb = nullptr; int tw = 0;
+    bool snittPa = false; int snittN = 0, snittR = 0; double snittE[Matare::kBand] = {};
     const float* il = nullptr; const float* ir = nullptr; float* ul = nullptr; float* ur = nullptr;
     long long N = 0, i = 0; int lat = 0;
 };

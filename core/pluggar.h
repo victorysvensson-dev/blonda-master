@@ -29,7 +29,7 @@ struct PluggDef { const char* id; const char* namn; const char* vad; int antal; 
 inline const PluggDef& pluggDef(int typ) {
     static const PluggDef defs[kAntalTyper] = {
         {"tom", "", "", 0, {}},
-        {"ton", "TON", "EQUALIZER", 15, {
+        {"ton", "EQ", "TONE", 15, {
             {"hp", "LOW CUT", 10, 300, 10, "Hz", 1},
             {"lsf", "LOW FREQ", 30, 400, 100, "Hz", 1}, {"lsg", "LOW", -12, 12, 0, "dB", 0},
             {"b1f", "FREQ 1", 40, 1000, 250, "Hz", 1}, {"b1g", "GAIN 1", -12, 12, 0, "dB", 0}, {"b1q", "Q 1", 0.3, 8, 1, "", 1},
@@ -37,35 +37,35 @@ inline const PluggDef& pluggDef(int typ) {
             {"b3f", "FREQ 3", 1000, 16000, 4000, "Hz", 1}, {"b3g", "GAIN 3", -12, 12, 0, "dB", 0}, {"b3q", "Q 3", 0.3, 8, 1, "", 1},
             {"hsf", "HIGH FREQ", 2000, 16000, 8000, "Hz", 1}, {"hsg", "HIGH", -12, 12, 0, "dB", 0},
             {"ut", "OUTPUT", -12, 12, 0, "dB", 0}}},
-        {"tryck", "TRYCK", "COMPRESSOR", 8, {
+        {"tryck", "COMPRESSOR", "GLUE AND CONTROL", 8, {
             {"thr", "THRESHOLD", -40, 0, -12, "dB", 0}, {"rat", "RATIO", 1, 10, 2, ":1", 1},
             {"att", "ATTACK", 0.1, 100, 10, "ms", 1}, {"rel", "RELEASE", 20, 1500, 150, "ms", 1},
             {"kna", "KNEE", 0, 18, 6, "dB", 0}, {"upp", "MAKEUP", 0, 18, 0, "dB", 0},
             {"mix", "MIX", 0, 100, 100, "%", 0}, {"sc", "SC LOW CUT", 20, 300, 20, "Hz", 1}}},
-        {"bredd", "BREDD", "STEREO", 2, {
+        {"bredd", "WIDTH", "STEREO IMAGE", 2, {
             {"br", "WIDTH", 0, 200, 100, "%", 0}, {"mono", "MONO BELOW", 20, 300, 20, "Hz", 1}}},
-        {"tak", "TAK", "LIMITER", 3, {
+        {"tak", "LIMITER", "TRUE PEAK", 3, {
             {"in", "GAIN", 0, 18, 0, "dB", 0}, {"tak", "CEILING", -3, 0, -1, "dBTP", 0}, {"rel", "RELEASE", 10, 1000, 100, "ms", 1}}},
-        {"klipp", "KLIPP", "CLIPPER", 3, {
+        {"klipp", "CLIPPER", "PEAK SHAVING", 3, {
             {"in", "DRIVE", 0, 12, 0, "dB", 0}, {"tak", "CEILING", -6, 0, -0.3, "dB", 0}, {"mjuk", "SOFT", 0, 100, 50, "%", 0}}},
-        {"band", "BAND", "MULTIBAND", 12, {
+        {"band", "MULTIBAND", "3-BAND COMPRESSOR", 12, {
             {"x1", "LOW SPLIT", 60, 500, 150, "Hz", 1}, {"x2", "HIGH SPLIT", 1000, 10000, 3000, "Hz", 1},
             {"t1", "LOW THR", -40, 0, 0, "dB", 0}, {"t2", "MID THR", -40, 0, 0, "dB", 0}, {"t3", "HIGH THR", -40, 0, 0, "dB", 0},
             {"rat", "RATIO", 1, 6, 2, ":1", 1}, {"att", "ATTACK", 1, 100, 20, "ms", 1}, {"rel", "RELEASE", 20, 1000, 150, "ms", 1},
             {"g1", "LOW GAIN", -6, 6, 0, "dB", 0}, {"g2", "MID GAIN", -6, 6, 0, "dB", 0}, {"g3", "HIGH GAIN", -6, 6, 0, "dB", 0},
             {"mix", "MIX", 0, 100, 100, "%", 0}}},
-        {"varme", "VARME", "SATURATION", 3, {   // gränssnittet skriver namnet med Ä (se NAMN i ui/app.js); här bara ASCII
+        {"varme", "SATURATOR", "WARMTH", 3, {
             {"in", "DRIVE", 0, 24, 0, "dB", 0}, {"mix", "MIX", 0, 100, 100, "%", 0}, {"ut", "OUTPUT", -12, 6, 0, "dB", 0}}},
-        {"lugn", "LUGN", "RESONANCE", 8, {
+        {"lugn", "RESONANCE", "TAMES HARSHNESS", 8, {
             {"djup", "DEPTH", 0, 100, 0, "%", 0}, {"skarp", "SHARPNESS", 0, 100, 50, "%", 0}, {"urval", "SELECTIVITY", 0, 12, 4, "dB", 0},
             {"fart", "SPEED", 0, 100, 50, "%", 0}, {"lag", "FROM", 20, 2000, 200, "Hz", 1}, {"hog", "TO", 1000, 20000, 16000, "Hz", 1},
             {"mix", "MIX", 0, 100, 100, "%", 0}, {"delta", "DELTA", 0, 1, 0, "", 0}}},
-        {"dyn", "DYN", "DYNAMIC EQ", 12, {
+        {"dyn", "DYNAMIC EQ", "REACTS TO LEVEL", 12, {
             {"f1", "FREQ 1", 40, 1000, 250, "Hz", 1}, {"t1", "THR 1", -60, 0, -24, "dB", 0}, {"r1", "RANGE 1", -12, 12, 0, "dB", 0},
             {"f2", "FREQ 2", 200, 8000, 2500, "Hz", 1}, {"t2", "THR 2", -60, 0, -24, "dB", 0}, {"r2", "RANGE 2", -12, 12, 0, "dB", 0},
             {"f3", "FREQ 3", 1000, 16000, 7000, "Hz", 1}, {"t3", "THR 3", -60, 0, -24, "dB", 0}, {"r3", "RANGE 3", -12, 12, 0, "dB", 0},
             {"q", "Q", 0.5, 8, 2, "", 1}, {"att", "ATTACK", 1, 100, 10, "ms", 1}, {"rel", "RELEASE", 20, 1000, 120, "ms", 1}}},
-        {"ess", "ESS", "DE-ESSER", 3, {
+        {"ess", "DE-ESSER", "SIBILANCE", 3, {
             {"f", "FREQ", 3000, 12000, 6500, "Hz", 1}, {"thr", "THRESHOLD", -60, 0, 0, "dB", 0}, {"max", "RANGE", 0, 18, 8, "dB", 0}}},
     };
     return defs[typ >= 0 && typ < kAntalTyper ? typ : 0];

@@ -681,7 +681,7 @@ private:
         });
     }
 
-    static constexpr int kUt = 4096, kIn = 4 * kUt + 64, kToppar = 1600;
+    static constexpr int kUt = 4096, kIn = 4 * kUt + 64, kToppar = 6000;
     juce::WebBrowserComponent web;
     juce::AudioDeviceManager enheter;
     juce::AudioFormatManager format;

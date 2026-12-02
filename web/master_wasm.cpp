@@ -80,8 +80,8 @@ EXPORT(mm_off_start) void mm_off_start(const float* l, const float* r, double n,
 }
 // låtens genomsnittliga spektrum efter körningen: 96 band i dB, samma skala som spektrumet på skärmen
 EXPORT(mm_off_snitt) float* mm_off_snitt() { static float sn[Matare::kBand]; off->snitt(sn); return sn; }
-// vågformens översikt av mastern: 1600 kolumner med min och max, fylls medan mm_off_steg går
-EXPORT(mm_off_toppar) float* mm_off_toppar() { static float t[2 * 1600]; off->sattToppar(t, 1600); return t; }
+// vågformens översikt av mastern: 6000 kolumner med min och max (räcker för att zooma in), fylls medan mm_off_steg går
+EXPORT(mm_off_toppar) float* mm_off_toppar() { static float t[2 * 6000]; off->sattToppar(t, 6000); return t; }
 EXPORT(mm_off_steg) double mm_off_steg(double max) { return (double)off->steg((long long)max); }
 EXPORT(mm_off_totalt) double mm_off_totalt() { return (double)off->totalt(); }
 // resultat: integrerad LUFS, sann topp dBTP, LRA, antal sampel på eller över full nivå

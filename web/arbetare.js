@@ -136,7 +136,7 @@ async function kor(kedja, ul, ur, min, framsteg, kalla) {
     if (nu - senast > 40) { senast = nu; framsteg(klart / tot); await vila(); if (min !== omgang) return null; }
   }
   const r = new Float64Array(e.memory.buffer, e.mm_off_resultat(), 4);
-  return { lufs: r[0], tp: r[1], lra: r[2], klipp: r[3], peaks: new Float32Array(e.memory.buffer, tp, 3200).slice(), snitt: new Float32Array(e.memory.buffer, e.mm_off_snitt(), 96).slice() };
+  return { lufs: r[0], tp: r[1], lra: r[2], klipp: r[3], peaks: new Float32Array(e.memory.buffer, tp, 12000).slice(), snitt: new Float32Array(e.memory.buffer, e.mm_off_snitt(), 96).slice() };
 }
 
 function fria() { if (pl) e.mm_free(pl); if (pr) e.mm_free(pr); pl = pr = 0; N = 0; }

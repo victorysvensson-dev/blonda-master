@@ -7,6 +7,15 @@ Steg ett (den här versionen) är fristående: man lägger in egna ljudfiler. Po
 Steg två blir synken: inskickade låtar och demos listas i programmet, och mastern sparas som en egen version
 bredvid originalet (originalet skrivs aldrig över), för admin och editors.
 
+## 0.5.0
+
+- **Dra modulerna.** Kedjan har åtta fasta lägen. Dra en modul till vilket läge som helst, även med tomma lägen emellan; släpper du på ett upptaget läge byter de plats. Limitern står i läge 8 från början. Plus i varje tomt läge lägger en modul just där.
+- **Allt på engelska.** EQ, COMPRESSOR, WIDTH, LIMITER, CLIPPER, MULTIBAND, SATURATOR, RESONANCE, DYNAMIC EQ, DE-ESSER.
+- **DYNAMIC EQ:** dra banden i bilden (sidled = frekvens, höjdled = hur mycket), hjulet = Q, Shift-dra = tröskel, dubbelklick = noll.
+- **Dra även i:** MULTIBAND (delningar och trösklar), RESONANCE (områdets kanter), DE-ESSER (frekvensen).
+- **Ny design på alla moduler:** bild överst, rattarna i namngivna grupper under. Varje modul har en egen bild (kompressor och clipper: kurva + sänkningens historia, limiter: historia, saturator: kurva, width: stereobild). Dubbelklicka på ett värde för att skriva in det.
+- **Ny vågform:** master och original som två lager i två toner (den större bakom), streckade linjer för limiterns tak och -6 dB, zoom i tid (hjulet eller knappen) och i höjd (AMP), fyra gånger högre upplösning.
+
 ## 0.4.0
 
 - Tre nya pluggar (nu tio):

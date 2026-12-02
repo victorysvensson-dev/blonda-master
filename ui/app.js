@@ -86,24 +86,27 @@
   function toast(text, ms) { const t = $("#toast"); t.textContent = text; t.classList.add("on"); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove("on"), ms || 6000); }
 
   // ---------------------------------------------------------------------------------------- kedjan
+  // Kedjan har åtta lägen (pos 0–7) som får stå tomma: ljudet går från vänster till höger genom dem som är fyllda.
+  // plats = pluggens plats i ljudkärnan (ändras aldrig medan pluggen finns), pos = var den står i kedjan.
   const def = (typ) => S.defs[typ];
-  // namn med svenska tecken skrivs här (kärnans tabell och allt som skickas från den är ren ASCII)
-  const NAMN = { varme: "V\u00c4RME" };
-  function nyPlugg(typ, plats) { return { typ, on: true, plats, p: def(typ).p.map((q) => q.std) }; }
+  function nyPlugg(typ, plats, pos) { return { typ, on: true, plats, pos: pos == null ? plats : pos, p: def(typ).p.map((q) => q.std) }; }
   function friPlats(mods) { for (let i = 0; i < 8; i++) if (!mods.some((m) => m.plats === i)) return i; return -1; }
-  function standardKedja() { return [nyPlugg(1, 0), nyPlugg(4, 1)]; }   // TON och TAK, båda i neutralt läge
+  // lägen för en kedja utan egna lägen: från vänster, men en limiter sist i kedjan ställs längst till höger
+  function laggUt(mods) { mods.forEach((m, i) => (m.pos = i)); const s = mods[mods.length - 1]; if (s && s.typ === 4 && mods.length < 8) s.pos = 7; return mods; }
+  const sortera = (mods) => mods.sort((a, b) => a.pos - b.pos);
+  function standardKedja() { return laggUt([nyPlugg(1, 0), nyPlugg(4, 1)]); }   // EQ och LIMITER, båda i neutralt läge
   function kedjaTillMotor() {
     const t = S.cur; if (!t || !t.ok) return;
     const slots = []; for (let i = 0; i < 8; i++) slots.push({ typ: 0, on: true, p: [] });
     t.mods.forEach((m) => { slots[m.plats] = { typ: m.typ, on: m.on, p: m.p.slice() }; });
-    const order = t.mods.map((m) => m.plats);
+    const order = sortera(t.mods.slice()).map((m) => m.plats);
     for (let i = 0; i < 8; i++) if (!order.includes(i)) order.push(i);
     Bridge.send({ t: "chain", slots, order });
   }
   let sparT = 0;
   function spara() {
     const t = S.cur;
-    if (t && t.ok) S.spar.kedjor[t.nyckel] = t.mods.map((m) => ({ typ: m.typ, on: m.on, p: m.p.slice() }));
+    if (t && t.ok) S.spar.kedjor[t.nyckel] = t.mods.map((m) => ({ typ: m.typ, on: m.on, pos: m.pos, p: m.p.slice() }));
     S.spar.match = S.match; S.spar.bits = S.bits;
     clearTimeout(sparT);
     sparT = setTimeout(() => {
@@ -113,6 +116,21 @@
     }, 500);
   }
   function sparadKedja(nyckel) { const k = S.spar.kedjor[nyckel]; return Array.isArray(k) ? modsFran(k) : null; }
+  // ändringar i kedjans form (flytta, lägg till, ta bort): håll ordningen, behåll valet, skicka och rita
+  function kedjaAndrad(vald) {
+    const t = S.cur;
+    sortera(t.mods);
+    S.vald = vald ? Math.max(0, t.mods.indexOf(vald)) : Math.max(0, Math.min(S.vald, t.mods.length - 1));
+    kedjaTillMotor(); spara(); ritaKedja(); ritaPanel();
+  }
+  // flyttar en plugg till ett läge; står det en annan där byter de plats
+  function flyttaTill(m, pos) {
+    const t = S.cur; if (pos < 0 || pos > 7 || pos === m.pos) return;
+    const annan = t.mods.find((x) => x.pos === pos);
+    if (annan) annan.pos = m.pos;
+    m.pos = pos;
+    kedjaAndrad(m);
+  }
 
   // ---------------------------------------------------------------------------------------- låtlistan
   function ritaLista() {
@@ -142,6 +160,7 @@
     if (t === S.cur && (t.ok || t.laddar)) return;
     if (S.cur) S.cur.ok = false;
     S.cur = t; S.full = null; S.loop = null; S.m = null; S.vald = 0; S.autoPagar = false; S.angra = null;
+    V.zoom = 1; V.x0 = 0; $("#vzoom").textContent = "ZOOM 100 %";
     t.laddar = true; t.err = null; t.ok = false;
     Bridge.send({ t: "load", id: t.id });
     ritaAllt();
@@ -156,11 +175,13 @@
   }
 
   // ---------------------------------------------------------------------------------------- rattar
-  function ratt(d, hamta, satt) {
+  // namn = kort namn under ratten (gruppen ovanför säger resten)
+  function ratt(d, hamta, satt, namn) {
     const r = el("div", "ratt");
-    r.innerHTML = '<svg viewBox="-20 -20 40 40"><path class="sp"/><path class="vr"/><line class="vs" x1="0" y1="0" x2="0" y2="0"/></svg>';
-    const rv = el("div", "rv"), rn = el("div", "rn", d.namn);
+    r.innerHTML = '<svg viewBox="-20 -20 40 40"><path class="sp"/><path class="vr"/><line class="vs" x1="0" y1="0" x2="0" y2="0"/><circle class="vp" r="2.2"/></svg>';
+    const rv = el("div", "rv"), rn = el("div", "rn", namn || d.namn);
     r.appendChild(rv); r.appendChild(rn);
+    r.title = d.namn + "  \u00b7  drag up or down, Shift for fine, double-click to reset, double-click the value to type";
     const A0 = -225, A1 = 45, R = 15;   // 270 grader, öppning nedåt
     const pkt = (a, rr) => [Math.cos((a * Math.PI) / 180) * rr, Math.sin((a * Math.PI) / 180) * rr];
     const bage = (a, b) => { if (b < a) [a, b] = [b, a]; const [x1, y1] = pkt(a, R), [x2, y2] = pkt(b, R); return `M${x1.toFixed(2)} ${y1.toFixed(2)}A${R} ${R} 0 ${b - a > 180 ? 1 : 0} 1 ${x2.toFixed(2)} ${y2.toFixed(2)}`; };
@@ -170,46 +191,94 @@
       const v = hamta(), x = klamp(tillNorm(d, v), 0, 1), a = A0 + x * (A1 - A0);
       const fran = tva ? A0 + tillNorm(d, 0) * (A1 - A0) : A0;
       $(".vr", r).setAttribute("d", Math.abs(a - fran) < 0.5 ? "" : bage(fran, a));
-      const [x1, y1] = pkt(a, 8), [x2, y2] = pkt(a, R);
+      const [x1, y1] = pkt(a, 6), [x2, y2] = pkt(a, 11.5), [px, py] = pkt(a, R);
       const vs = $(".vs", r); vs.setAttribute("x1", x1); vs.setAttribute("y1", y1); vs.setAttribute("x2", x2); vs.setAttribute("y2", y2);
-      rv.textContent = vardeTxt(d, v);
+      const vp = $(".vp", r); vp.setAttribute("cx", px); vp.setAttribute("cy", py);
+      if (!rv.firstChild || rv.firstChild.nodeType === 3) rv.textContent = vardeTxt(d, v);
       r.classList.toggle("rord", Math.abs(v - d.std) > 1e-9);
     }
     let y0 = 0, x0 = 0;
-    r.onpointerdown = (e) => { r.setPointerCapture(e.pointerId); y0 = e.clientY; x0 = tillNorm(d, hamta()); e.preventDefault(); };
-    r.onpointermove = (e) => { if (!r.hasPointerCapture(e.pointerId)) return; const x = klamp(x0 + ((y0 - e.clientY) / 180) * (e.shiftKey ? 0.2 : 1), 0, 1); satt(franNorm(d, x)); rita(); };
-    r.onpointerup = (e) => { try { r.releasePointerCapture(e.pointerId); } catch (x) { /* redan sl\u00e4ppt */ } };
-    r.ondblclick = () => { satt(d.std); rita(); };
+    const svg = $("svg", r);
+    svg.onpointerdown = (e) => { svg.setPointerCapture(e.pointerId); y0 = e.clientY; x0 = tillNorm(d, hamta()); r.classList.add("drar"); e.preventDefault(); };
+    svg.onpointermove = (e) => { if (!svg.hasPointerCapture(e.pointerId)) return; const x = klamp(x0 + ((y0 - e.clientY) / 180) * (e.shiftKey ? 0.2 : 1), 0, 1); satt(franNorm(d, x)); rita(); };
+    svg.onpointerup = (e) => { r.classList.remove("drar"); try { svg.releasePointerCapture(e.pointerId); } catch (x) { /* redan sl\u00e4ppt */ } };
+    svg.ondblclick = () => { satt(d.std); rita(); };
     r.addEventListener("wheel", (e) => { e.preventDefault(); const x = klamp(tillNorm(d, hamta()) - Math.sign(e.deltaY) * (e.shiftKey ? 0.002 : 0.01), 0, 1); satt(franNorm(d, x)); rita(); }, { passive: false });
+    // skriv värdet: dubbelklick på siffran. "2.5k" = 2500
+    rv.ondblclick = (e) => {
+      e.stopPropagation();
+      if (d.id === "delta") { satt(hamta() > 0.5 ? 0 : 1); rita(); return; }
+      const inp = el("input", "rin"); inp.value = String(+hamta().toFixed(hamta() >= 100 ? 0 : 2)); inp.spellcheck = false;
+      rv.textContent = ""; rv.appendChild(inp); inp.focus(); inp.select();
+      let klar = false;
+      const slut = (spara) => {
+        if (klar) return; klar = true;
+        if (spara) { const s = inp.value.trim().toLowerCase().replace(",", "."); const v = parseFloat(s) * (/k\s*(hz)?$/.test(s) ? 1000 : 1); if (isFinite(v)) satt(klamp(v, d.min, d.max)); }
+        rv.textContent = ""; rita();
+      };
+      inp.onkeydown = (ev) => { ev.stopPropagation(); if (ev.key === "Enter") slut(true); else if (ev.key === "Escape") slut(false); };
+      inp.onblur = () => slut(true);
+    };
     r.rita = rita; rita();
     return r;
   }
 
   // ---------------------------------------------------------------------------------------- kedjans rad och panelen
+  const IKON_PA = '<svg class="ic s" viewBox="0 0 24 24"><path d="M12 4v8"/><path d="M7.5 6.8a7 7 0 1 0 9 0"/></svg>';
   function ritaKedja() {
     const k = $("#kedja"); k.textContent = "";
-    const t = S.cur, mods = t && t.ok ? t.mods : [];
-    $("#kinfo").textContent = t && t.ok ? mods.length + " OF 8 MODULES" : "";
+    const t = S.cur, ok = !!(t && t.ok), mods = ok ? t.mods : [];
+    $("#kinfo").textContent = ok ? mods.length + " OF 8 SLOTS USED  \u00b7  DRAG TO REORDER" : "";
     for (let i = 0; i < 8; i++) {
-      const m = mods[i];
+      const m = mods.find((x) => x.pos === i);
       if (m) {
         const d = def(m.typ);
-        const b = el("button", "pl8" + (i === S.vald ? " vald" : "") + (m.on ? "" : " av"));
+        const b = el("div", "pl8 full" + (mods.indexOf(m) === S.vald ? " vald" : "") + (m.on ? "" : " av"));
+        b.dataset.pos = i;
         b.appendChild(el("div", "nr", String(i + 1)));
         b.appendChild(el("div", "nm", d.namn));
         b.appendChild(el("div", "vd", d.vad));
-        const pa = el("span", "pa"); pa.appendChild(el("i")); pa.title = m.on ? "On" : "Off";
+        const pa = el("button", "pa"); pa.innerHTML = IKON_PA; pa.title = m.on ? "On \u00b7 click to bypass" : "Bypassed \u00b7 click to turn on";
+        pa.onpointerdown = (e) => e.stopPropagation();
         pa.onclick = (e) => { e.stopPropagation(); m.on = !m.on; Bridge.send({ t: "on", s: m.plats, on: m.on }); spara(); ritaKedja(); };
         b.appendChild(pa);
         if (GRTYP.has(m.typ)) { const g = el("div", "gr"); g.appendChild(el("i")); g.dataset.plats = m.plats; b.appendChild(g); }
-        b.onclick = () => { S.vald = i; ritaKedja(); ritaPanel(); };
+        dragTile(b, m);
         k.appendChild(b);
-      } else if (i === mods.length && t && t.ok) {
-        const b = el("button", "pl8 ny"); b.innerHTML = '<svg class="ic" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>'; b.title = "Add a module";
-        b.onclick = (e) => { e.stopPropagation(); meny(b); };
+      } else if (ok) {
+        const b = el("button", "pl8 ny"); b.dataset.pos = i;
+        b.appendChild(el("div", "nr", String(i + 1)));
+        b.insertAdjacentHTML("beforeend", '<svg class="ic" viewBox="0 0 24 24"><path d="M12 6v12M6 12h12"/></svg>');
+        b.title = "Add a module here";
+        b.onclick = (e) => { e.stopPropagation(); meny(b, i); };
         k.appendChild(b);
       } else k.appendChild(el("div", "pl8 fri"));
     }
+  }
+  // dra en plugg till ett annat läge (pekaren, inte webbläsarens dra-och-släpp: fungerar likadant i appen)
+  function dragTile(b, m) {
+    let x0 = 0, drar = false, mal = -1;
+    const k = $("#kedja");
+    const lage = (e) => { const r = k.getBoundingClientRect(); return e.clientY < r.top - 60 || e.clientY > r.bottom + 60 ? -1 : klamp(Math.floor(((e.clientX - r.left) / r.width) * 8), 0, 7); };
+    const markera = (pos) => { k.querySelectorAll(".pl8").forEach((x) => x.classList.toggle("mal", drar && Number(x.dataset.pos) === pos && pos !== m.pos)); };
+    b.onpointerdown = (e) => { if (e.button) return; b.setPointerCapture(e.pointerId); x0 = e.clientX; drar = false; mal = -1; };
+    b.onpointermove = (e) => {
+      if (!b.hasPointerCapture(e.pointerId)) return;
+      if (!drar && Math.abs(e.clientX - x0) > 6) { drar = true; b.classList.add("drar"); }
+      if (!drar) return;
+      b.style.transform = "translateX(" + (e.clientX - x0) + "px)";
+      mal = lage(e); markera(mal);
+    };
+    const slut = (e, avbryt) => {
+      if (!b.hasPointerCapture(e.pointerId)) return;
+      try { b.releasePointerCapture(e.pointerId); } catch (x) { /* redan sl\u00e4ppt */ }
+      b.style.transform = ""; b.classList.remove("drar");
+      const var_ = drar; drar = false; markera(-1);
+      if (!var_) { S.vald = S.cur.mods.indexOf(m); ritaKedja(); ritaPanel(); return; }   // ett vanligt klick: välj
+      if (!avbryt && mal >= 0 && mal !== m.pos) flyttaTill(m, mal); else ritaKedja();
+    };
+    b.onpointerup = (e) => slut(e, false);
+    b.onpointercancel = (e) => slut(e, true);
   }
   // meny vid en knapp. rader: { rubrik } | { t, s, f, bort } | { inmatning, knapp, f(text) }
   function oppnaMeny(vid, rader) {
@@ -236,11 +305,11 @@
     m.classList.add("on");
     m.style.left = Math.max(8, Math.min(r.left, window.innerWidth - m.offsetWidth - 8)) + "px"; m.style.top = Math.max(8, Math.min(r.bottom + 4, window.innerHeight - m.offsetHeight - 8)) + "px";
   }
-  function meny(vid) {   // lägg till en plugg i kedjan
-    const rader = [];
+  function meny(vid, pos) {   // lägg till en plugg på ett läge i kedjan
+    const rader = [{ rubrik: "ADD TO SLOT " + (pos + 1) }];
     for (let typ = 1; typ < S.defs.length; typ++) {
       const d = def(typ);
-      rader.push({ t: d.namn, s: d.vad, f: () => { const t = S.cur, pl = friPlats(t.mods); if (pl < 0) return; t.mods.push(nyPlugg(typ, pl)); S.vald = t.mods.length - 1; kedjaTillMotor(); spara(); ritaKedja(); ritaPanel(); } });
+      rader.push({ t: d.namn, s: d.vad, f: () => { const t = S.cur, pl = friPlats(t.mods); if (pl < 0 || t.mods.some((x) => x.pos === pos)) return; const m = nyPlugg(typ, pl, pos); t.mods.push(m); kedjaAndrad(m); } });
     }
     oppnaMeny(vid, rader);
   }
@@ -261,17 +330,20 @@
     { namn: "STREAMING", lufs: -14 }, { namn: "LOUD", lufs: -11 }, { namn: "CLUB", lufs: -9 }, { namn: "SLEEP", lufs: -18 },
   ];
   const TAK_DB = -1;
-  const fabrikMods = (f) => f.mods.map(([typ, andr], i) => { const m = nyPlugg(typ, i); Object.keys(andr).forEach((k) => (m.p[Number(k)] = klamp(andr[k], def(typ).p[Number(k)].min, def(typ).p[Number(k)].max))); return m; });
+  const fabrikMods = (f) => laggUt(f.mods.map(([typ, andr], i) => { const m = nyPlugg(typ, i); Object.keys(andr).forEach((k) => (m.p[Number(k)] = klamp(andr[k], def(typ).p[Number(k)].min, def(typ).p[Number(k)].max))); return m; }));
   // en sparad eller automatiskt ställd lista { typ, on, p } som kedja med platser; ogiltiga värden rättas
   function modsFran(lista) {
     const mods = [];
     (lista || []).slice(0, 8).forEach((m) => {
       const d = def(m.typ); if (!d || !m.typ) return;
-      mods.push({ typ: m.typ, on: m.on !== false, plats: mods.length, p: d.p.map((q, j) => (m.p && typeof m.p[j] === "number" && isFinite(m.p[j]) ? klamp(m.p[j], q.min, q.max) : q.std)) });
+      mods.push({ typ: m.typ, on: m.on !== false, plats: mods.length, pos: m.pos, p: d.p.map((q, j) => (m.p && typeof m.p[j] === "number" && isFinite(m.p[j]) ? klamp(m.p[j], q.min, q.max) : q.std)) });
     });
-    return mods;
+    // lägena: som de sparades om de är hela och olika, annars läggs kedjan ut på nytt
+    const sedda = new Set(mods.map((m) => m.pos));
+    const hela = mods.every((m) => Number.isInteger(m.pos) && m.pos >= 0 && m.pos < 8) && sedda.size === mods.length;
+    return sortera(hela ? mods : laggUt(mods));
   }
-  const kopia = (mods) => mods.map((m) => ({ typ: m.typ, on: m.on, plats: m.plats, p: m.p.slice() }));
+  const kopia = (mods) => mods.map((m) => ({ typ: m.typ, on: m.on, plats: m.plats, pos: m.pos, p: m.p.slice() }));
   // byter hela kedjan på den öppna låten (preset eller AUTO); den gamla sparas så att UNDO tar tillbaka den
   function bytKedja(mods) {
     const t = S.cur; if (!t || !t.ok) return;
@@ -291,7 +363,7 @@
       if (FABRIK.some((f) => f.namn === n)) { toast(n + " is a BLONDA preset. Pick another name."); return; }
       if (!S.spar.presets) S.spar.presets = {};
       const fanns = !!S.spar.presets[n];
-      S.spar.presets[n] = S.cur.mods.map((m) => ({ typ: m.typ, on: m.on, p: m.p.slice() }));
+      S.spar.presets[n] = S.cur.mods.map((m) => ({ typ: m.typ, on: m.on, pos: m.pos, p: m.p.slice() }));
       spara(); toast("Preset " + n + (fanns ? " replaced." : " saved."));
     } });
     oppnaMeny(vid, rader);
@@ -308,7 +380,7 @@
       if (!lista.length) return;
       S.batchPagar = true;
       lista.forEach((t) => (t.batch = { state: "vantar", p: 0 }));
-      const items = lista.map((t) => ({ id: t.id, auto: hur.auto || null, mods: hur.auto ? null : (hur.mods ? hur.mods() : t === S.cur && t.ok ? kopia(t.mods) : sparadKedja(t.nyckel) || standardKedja()).map((m) => ({ typ: m.typ, on: m.on, p: m.p.slice() })) }));
+      const items = lista.map((t) => ({ id: t.id, auto: hur.auto || null, mods: hur.auto ? null : (hur.mods ? hur.mods() : t === S.cur && t.ok ? kopia(t.mods) : sparadKedja(t.nyckel) || standardKedja()).slice().sort((x, y) => x.pos - y.pos).map((m) => ({ typ: m.typ, on: m.on, p: m.p.slice() })) }));
       Bridge.send({ t: "batch", items, bits: S.bits });
       ritaAllt();
     };
@@ -324,251 +396,437 @@
   }
   document.addEventListener("pointerdown", (e) => { if (!e.target.closest("#meny")) $("#meny").classList.remove("on"); });
 
-  let panel = null;   // { m, rattar, bild, grm, kurva }
+  // ---------------------------------------------------------------------------------------- panelen: den valda modulen
+  // rattarna i grupper: [rubrik, [korta namn i pluggens ordning]]
+  const GRUPP = {
+    ton: [["LOW CUT", ["FREQ"]], ["LOW SHELF", ["FREQ", "GAIN"]], ["BAND 1", ["FREQ", "GAIN", "Q"]], ["BAND 2", ["FREQ", "GAIN", "Q"]], ["BAND 3", ["FREQ", "GAIN", "Q"]], ["HIGH SHELF", ["FREQ", "GAIN"]], ["OUT", ["GAIN"]]],
+    tryck: [["LEVEL", ["THRESHOLD", "RATIO"]], ["TIME", ["ATTACK", "RELEASE"]], ["SHAPE", ["KNEE"]], ["OUT", ["MAKEUP", "MIX"]], ["SIDECHAIN", ["LOW CUT"]]],
+    bredd: [["STEREO", ["WIDTH", "MONO BELOW"]]],
+    tak: [["LIMITER", ["GAIN", "CEILING", "RELEASE"]]],
+    klipp: [["CLIPPER", ["DRIVE", "CEILING", "SOFT"]]],
+    band: [["SPLIT", ["LOW", "HIGH"]], ["THRESHOLD", ["LOW", "MID", "HIGH"]], ["DYNAMICS", ["RATIO", "ATTACK", "RELEASE"]], ["BAND LEVEL", ["LOW", "MID", "HIGH"]], ["OUT", ["MIX"]]],
+    varme: [["SATURATION", ["DRIVE", "MIX", "OUTPUT"]]],
+    lugn: [["AMOUNT", ["DEPTH"]], ["DETECTION", ["SHARPNESS", "SELECTIVITY", "SPEED"]], ["RANGE", ["FROM", "TO"]], ["OUT", ["MIX", "DELTA"]]],
+    dyn: [["BAND 1", ["FREQ", "THRESHOLD", "RANGE"]], ["BAND 2", ["FREQ", "THRESHOLD", "RANGE"]], ["BAND 3", ["FREQ", "THRESHOLD", "RANGE"]], ["SHAPE", ["Q"]], ["TIME", ["ATTACK", "RELEASE"]]],
+    ess: [["DE-ESSER", ["FREQ", "THRESHOLD", "RANGE"]]],
+  };
+  // sänkningens historia per plugg (de senaste sekunderna), för bilderna
+  const HN = 360, hist = {};
+  function histIn() {
+    const t = S.cur; if (!t || !t.ok || !S.m) return;
+    t.mods.forEach((m) => { if (!GRTYP.has(m.typ)) return; const h = hist[m.plats] || (hist[m.plats] = { v: new Float32Array(HN), i: 0 }); h.v[h.i] = S.m.v[MV.GR + m.plats]; h.i = (h.i + 1) % HN; });
+  }
+
+  let panel = null;   // { m, rattar, bild, grm, kurva, drag }
   function ritaPanel() {
     const p = $("#panel"); p.textContent = ""; panel = null;
     const t = S.cur;
     if (!t || !t.ok) { p.appendChild(el("div", "ptom", t && t.laddar ? "READING THE FILE \u2026" : "")); return; }
     const m = t.mods[S.vald];
-    if (!m) { p.appendChild(el("div", "ptom", "THE CHAIN IS EMPTY \u00b7 ADD A MODULE")); return; }
+    if (!m) { p.appendChild(el("div", "ptom", "THE CHAIN IS EMPTY  \u00b7  PRESS + IN A SLOT TO ADD A MODULE")); Bridge.send({ t: "visa", s: null }); return; }
     const d = def(m.typ);
-    const ph = el("div", "ph");
+    const ph = el("div", "ph" + (m.on ? "" : " av"));
+    ph.appendChild(el("span", "nr", "SLOT " + (m.pos + 1)));
     ph.appendChild(el("span", "t", d.namn)); ph.appendChild(el("span", "v", d.vad)); ph.appendChild(el("span", "fj"));
     const ikn = (svg, title, f, av) => { const b = el("button", "ikn"); b.innerHTML = svg; b.title = title; b.disabled = !!av; b.onclick = f; ph.appendChild(b); return b; };
-    const flytta = (steg) => { const i = S.vald, j = i + steg; if (j < 0 || j >= t.mods.length) return; [t.mods[i], t.mods[j]] = [t.mods[j], t.mods[i]]; S.vald = j; kedjaTillMotor(); spara(); ritaKedja(); ritaPanel(); };
-    ikn('<svg class="ic s" viewBox="0 0 24 24"><path d="M14 6l-6 6 6 6"/></svg>', "Move earlier in the chain", () => flytta(-1), S.vald === 0);
-    ikn('<svg class="ic s" viewBox="0 0 24 24"><path d="M10 6l6 6-6 6"/></svg>', "Move later in the chain", () => flytta(1), S.vald === t.mods.length - 1);
+    const pa = ikn(IKON_PA, m.on ? "On \u00b7 click to bypass" : "Bypassed \u00b7 click to turn on", () => { m.on = !m.on; Bridge.send({ t: "on", s: m.plats, on: m.on }); spara(); ritaKedja(); ritaPanel(); });
+    pa.classList.add("pa"); pa.classList.toggle("on", m.on);
+    ikn('<svg class="ic s" viewBox="0 0 24 24"><path d="M14 6l-6 6 6 6"/></svg>', "Move one slot earlier", () => flyttaTill(m, m.pos - 1), m.pos === 0);
+    ikn('<svg class="ic s" viewBox="0 0 24 24"><path d="M10 6l6 6-6 6"/></svg>', "Move one slot later", () => flyttaTill(m, m.pos + 1), m.pos === 7);
     const nol = el("button", "kn", "DEFAULTS"); nol.onclick = () => { m.p = d.p.map((q) => q.std); kedjaTillMotor(); spara(); ritaPanel(); }; ph.appendChild(nol);
-    const bort = el("button", "kn", "REMOVE"); bort.onclick = () => { t.mods.splice(S.vald, 1); S.vald = Math.max(0, Math.min(S.vald, t.mods.length - 1)); kedjaTillMotor(); spara(); ritaKedja(); ritaPanel(); }; ph.appendChild(bort);
+    const bort = el("button", "kn", "REMOVE"); bort.onclick = () => { t.mods.splice(S.vald, 1); kedjaAndrad(null); }; ph.appendChild(bort);
     p.appendChild(ph);
 
-    const pk = el("div", "pk"), rl = el("div", "rattar");
-    panel = { m, rattar: [], bild: null, grm: null, kurva: null };
-    d.p.forEach((q, i) => {
-      const r = ratt(q, () => m.p[i], (v) => { m.p[i] = v; Bridge.send({ t: "p", s: m.plats, i, v }); spara(); if (m.typ === 1) begarKurva(); });
-      panel.rattar.push(r); rl.appendChild(r);
+    const pk = el("div", "pk"), ov = el("div", "ov"), rl = el("div", "rattar");
+    panel = { m, rattar: [], bild: null, grm: null, kurva: null, drag: null };
+    const andra = (i, v) => { m.p[i] = v; Bridge.send({ t: "p", s: m.plats, i, v }); spara(); if (m.typ === 1) begarKurva(); };
+    let i = 0;
+    (GRUPP[d.id] || [[d.namn, d.p.map((q) => q.namn)]]).forEach(([rubrik, namn]) => {
+      const grp = el("div", "grp"), gk = el("div", "gk"); grp.style.flexGrow = namn.length;
+      grp.appendChild(el("div", "gl", rubrik));
+      namn.forEach((kort) => { const k = i++, q = d.p[k]; if (!q) return; const r = ratt(q, () => m.p[k], (v) => andra(k, v), kort); panel.rattar.push(r); gk.appendChild(r); });
+      grp.appendChild(gk); rl.appendChild(grp);
     });
-    const stor = m.typ === 1 || m.typ === 8 || m.typ === 9;   // stor bild med rattarna i en rad under
-    if (stor) rl.style.gridTemplateColumns = "repeat(" + d.p.length + ", minmax(0, 1fr))";
+    rl.classList.toggle("fa", d.p.length <= 4);
+    const b = el("div", "bild"), c = el("canvas"); b.appendChild(c); ov.appendChild(b); panel.bild = c;
+    if (GRTYP.has(m.typ)) { const g = el("div", "grm"), gc = el("canvas"); g.appendChild(gc); ov.appendChild(g); panel.grm = gc; }
+    pk.appendChild(ov); pk.appendChild(rl); p.appendChild(pk);
     Bridge.send({ t: "visa", s: m.typ === 8 || m.typ === 9 ? m.plats : null });
-    if (stor || m.typ === 2 || m.typ === 5 || m.typ === 6) {
-      pk.classList.add(stor ? "kol" : "sida");
-      const b = el("div", "bild"), c = el("canvas"); b.appendChild(c); pk.appendChild(b); panel.bild = c;
-      if (m.typ === 1) tonDrag(c, m);
-    } else pk.classList.add("bara");
-    pk.appendChild(rl);
-    if (GRTYP.has(m.typ)) { const g = el("div", "grm"), c = el("canvas"); g.appendChild(c); pk.appendChild(g); panel.grm = c; }
-    p.appendChild(pk);
-    if (m.typ === 1) begarKurva();
+    if (m.typ === 1) { tonDrag(c, m); begarKurva(); }
+    else if (m.typ === 9) dynDrag(c, m);
+    else if (m.typ === 6) bandDrag(c, m);
+    else if (m.typ === 8) kantDrag(c, m, [4, 5]);
+    else if (m.typ === 10) kantDrag(c, m, [0]);
+  }
+  // sätter en ratt från en bild (klämmer, skickar, ritar om ratten)
+  function sattFran(m, i, v) {
+    const q = def(m.typ).p[i]; v = klamp(v, q.min, q.max);
+    m.p[i] = v; Bridge.send({ t: "p", s: m.plats, i, v }); if (panel && panel.rattar[i]) panel.rattar[i].rita();
   }
 
-  // TON: kurvan räknas av ljudkärnan själv (samma filter som hörs)
+  // gemensamt för bilderna
+  const fX = (f, w) => (Math.log(f / 20) / Math.log(1000)) * w;
+  const xF = (x, w) => 20 * Math.pow(1000, klamp(x / w, 0, 1));
+  const DB = 15;   // EQ-kurvornas skala, ±15 dB
+  const TYP8 = '8px "BLONDA Mono", monospace', TYP9 = '500 9px "BLONDA Mono", monospace';
+  const frekNat = (g, w, h) => { g.lineWidth = 1; g.strokeStyle = farg("--line"); g.fillStyle = farg("--mute"); g.font = TYP8; g.textBaseline = "top"; g.textAlign = "left"; [50, 100, 200, 500, 1000, 2000, 5000, 10000].forEach((f) => { const x = Math.round(fX(f, w)) + 0.5; g.globalAlpha = 0.6; g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); g.globalAlpha = 1; g.fillText(f >= 1000 ? f / 1000 + "k" : String(f), x + 4, 5); }); };
+  const spekBak = (g, w, h) => { if (!(S.m && S.m.spec)) return; g.fillStyle = farg("--svag"); g.beginPath(); g.moveTo(0, h); const n = S.m.spec.length; for (let i = 0; i < n; i++) g.lineTo(((i + 0.5) / n) * w, h - klamp((S.m.spec[i] + 84) / 84, 0, 1) * h); g.lineTo(w, h); g.fill(); };
+  const dbNat = (g, w, y, lista) => { g.strokeStyle = farg("--line"); g.fillStyle = farg("--mute"); g.font = TYP8; g.textBaseline = "top"; g.textAlign = "left"; lista.forEach((db) => { const yy = Math.round(y(db)) + 0.5; g.globalAlpha = db === 0 ? 1 : 0.6; g.beginPath(); g.moveTo(0, yy); g.lineTo(w, yy); g.stroke(); g.globalAlpha = 1; if (db) g.fillText((db > 0 ? "+" : "") + db, 5, yy + 3); }); };
+  function handtag(g, x, y, txt, aktiv) {
+    g.beginPath(); g.arc(x, y, 9.5, 0, 7); g.fillStyle = aktiv ? farg("--a") : farg("--bg"); g.fill(); g.strokeStyle = farg("--ink"); g.lineWidth = 1.4; g.stroke();
+    g.fillStyle = aktiv ? farg("--a-ink") : farg("--ink"); g.font = TYP9; g.textBaseline = "middle"; g.textAlign = "center"; g.fillText(txt, x, y + 0.5); g.textAlign = "left";
+  }
+  // dra i en bild: traff(x, y, w, h) -> vad som ligger där (eller -1), flytta(vad, x, y, w, h), hjul(vad, uppåt), dubbel(vad)
+  function dragBild(c, o) {
+    const lage = (e) => { const r = c.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top, r.width, r.height]; };
+    c.onpointerdown = (e) => { const i = o.traff(...lage(e)); if (i < 0) return; panel.drag = i; c.setPointerCapture(e.pointerId); c.style.cursor = "grabbing"; };
+    c.onpointermove = (e) => {
+      const l = lage(e);
+      if (panel.drag == null || !c.hasPointerCapture(e.pointerId)) { c.style.cursor = o.traff(...l) >= 0 ? "grab" : "default"; return; }
+      o.flytta(panel.drag, ...l, e); spara();
+    };
+    c.onpointerup = (e) => { panel.drag = null; c.style.cursor = "default"; try { c.releasePointerCapture(e.pointerId); } catch (x) { /* redan sl\u00e4ppt */ } };
+    c.ondblclick = (e) => { const i = o.traff(...lage(e)); if (i >= 0 && o.dubbel) { o.dubbel(i); spara(); } };
+    c.addEventListener("wheel", (e) => { const i = o.traff(...lage(e)); if (i < 0 || !o.hjul) return; e.preventDefault(); o.hjul(i, e.deltaY < 0); spara(); }, { passive: false });
+  }
+  const nara2 = (dx, dy, r) => dx * dx + dy * dy < r * r;
+
+  // ---------------- EQ: kurvan räknas av ljudkärnan själv (samma filter som hörs)
   const KN = 240;
   let kurvaNr = 0;
   function begarKurva() { const t = S.cur; if (!panel || panel.m.typ !== 1 || !t) return; Bridge.send({ t: "kurva", id: ++kurvaNr, p: panel.m.p.concat([0]).slice(0, 16), fs: t.fs, n: KN }); }
-  const fX = (f, w) => (Math.log(f / 20) / Math.log(1000)) * w;
-  const xF = (x, w) => 20 * Math.pow(1000, klamp(x / w, 0, 1));
-  const DB = 15;   // kurvans skala, ±15 dB
-  // TON:s handtag: [frekvensratt, nivåratt, Q-ratt]
+  // handtagen: [frekvensratt, nivåratt, Q-ratt, tecken]
   const TON_H = [[1, 2, -1, "L"], [3, 4, 5, "1"], [6, 7, 8, "2"], [9, 10, 11, "3"], [12, 13, -1, "H"]];
+  const eqY = (db, h) => h / 2 - (db / DB) * (h / 2 - 10);
   function ritaTon() {
     const c = panel.bild, m = panel.m, [g, w, h] = duk(c);
     g.clearRect(0, 0, w, h);
-    const ink = farg("--ink"), line = farg("--line"), mute = farg("--mute"), a = farg("--a");
-    const y = (db) => h / 2 - (db / DB) * (h / 2 - 8);
-    g.lineWidth = 1; g.strokeStyle = line; g.fillStyle = mute; g.font = '8px "BLONDA Mono", monospace'; g.textBaseline = "top";
-    [50, 100, 200, 500, 1000, 2000, 5000, 10000].forEach((f) => { const x = Math.round(fX(f, w)) + 0.5; g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); g.fillText(f >= 1000 ? f / 1000 + "k" : String(f), x + 4, 4); });
-    [-12, -6, 0, 6, 12].forEach((db) => { const yy = Math.round(y(db)) + 0.5; g.globalAlpha = db === 0 ? 1 : 0.5; g.beginPath(); g.moveTo(0, yy); g.lineTo(w, yy); g.stroke(); g.globalAlpha = 1; if (db) g.fillText((db > 0 ? "+" : "") + db, 4, yy + 3); });
-    // låtens spektrum svagt bakom kurvan
-    if (S.m && S.m.spec) { g.fillStyle = farg("--svag"); g.beginPath(); g.moveTo(0, h); const n = S.m.spec.length; for (let i = 0; i < n; i++) g.lineTo(((i + 0.5) / n) * w, h - klamp((S.m.spec[i] + 84) / 84, 0, 1) * h); g.lineTo(w, h); g.fill(); }
+    const ink = farg("--ink"), a = farg("--a");
+    frekNat(g, w, h); spekBak(g, w, h); dbNat(g, w, (db) => eqY(db, h), [-12, -6, 0, 6, 12]);
     if (panel.kurva) {
       const k = panel.kurva;
-      g.beginPath(); for (let i = 0; i < k.length; i++) { const x = (i / (k.length - 1)) * w, yy = y(klamp(k[i], -DB * 1.2, DB * 1.2)); if (i) g.lineTo(x, yy); else g.moveTo(x, yy); }
-      g.strokeStyle = ink; g.lineWidth = 1.6; g.stroke();
-      g.lineTo(w, y(0)); g.lineTo(0, y(0)); g.closePath(); g.fillStyle = a; g.globalAlpha = 0.22; g.fill(); g.globalAlpha = 1;
+      g.beginPath(); for (let i = 0; i < k.length; i++) { const x = (i / (k.length - 1)) * w, yy = eqY(klamp(k[i], -DB * 1.2, DB * 1.2), h); if (i) g.lineTo(x, yy); else g.moveTo(x, yy); }
+      g.strokeStyle = ink; g.lineWidth = 1.8; g.stroke();
+      g.lineTo(w, eqY(0, h)); g.lineTo(0, eqY(0, h)); g.closePath(); g.fillStyle = a; g.globalAlpha = 0.25; g.fill(); g.globalAlpha = 1;
     }
-    // handtagen
-    g.textBaseline = "middle"; g.textAlign = "center"; g.font = '500 9px "BLONDA Mono", monospace';
-    TON_H.forEach((q, i) => {
-      const x = fX(m.p[q[0]], w), yy = y(m.p[q[1]]);
-      g.beginPath(); g.arc(x, yy, 9, 0, 7); g.fillStyle = panel.drag === i ? a : farg("--bg"); g.fill(); g.strokeStyle = ink; g.lineWidth = 1.2; g.stroke();
-      g.fillStyle = panel.drag === i ? farg("--a-ink") : ink; g.fillText(q[3], x, yy + 0.5);
-    });
     if (m.p[0] > 10.5) { const x = Math.round(fX(m.p[0], w)) + 0.5; g.strokeStyle = ink; g.setLineDash([3, 3]); g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); g.setLineDash([]); }
-    g.textAlign = "left";
+    TON_H.forEach((q, i) => handtag(g, fX(m.p[q[0]], w), eqY(m.p[q[1]], h), q[3], panel.drag === i));
   }
   function tonDrag(c, m) {
-    const d = def(1).p;
-    const traff = (e) => { const r = c.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, h = r.height; let b = -1, bd = 18 * 18; TON_H.forEach((q, i) => { const dx = fX(m.p[q[0]], r.width) - x, dy = h / 2 - (m.p[q[1]] / DB) * (h / 2 - 8) - y; const dd = dx * dx + dy * dy; if (dd < bd) { bd = dd; b = i; } }); return b; };
-    const satt = (i, v) => { v = klamp(v, d[i].min, d[i].max); m.p[i] = v; Bridge.send({ t: "p", s: m.plats, i, v }); if (panel.rattar[i]) panel.rattar[i].rita(); };
-    c.onpointerdown = (e) => { const i = traff(e); if (i < 0) return; panel.drag = i; c.setPointerCapture(e.pointerId); };
-    c.onpointermove = (e) => {
-      if (panel.drag == null || !c.hasPointerCapture(e.pointerId)) { c.style.cursor = traff(e) >= 0 ? "grab" : "default"; return; }
-      const r = c.getBoundingClientRect(), q = TON_H[panel.drag];
-      satt(q[0], xF(e.clientX - r.left, r.width)); satt(q[1], ((r.height / 2 - (e.clientY - r.top)) / (r.height / 2 - 8)) * DB);
-      spara(); begarKurva();
-    };
-    c.onpointerup = (e) => { panel.drag = null; try { c.releasePointerCapture(e.pointerId); } catch (x) { /* redan sl\u00e4ppt */ } };
-    c.ondblclick = (e) => { const i = traff(e); if (i < 0) return; satt(TON_H[i][1], 0); spara(); begarKurva(); };
-    c.addEventListener("wheel", (e) => { const i = traff(e); if (i < 0 || TON_H[i][2] < 0) return; e.preventDefault(); const qi = TON_H[i][2]; satt(qi, m.p[qi] * (e.deltaY > 0 ? 0.92 : 1.087)); spara(); begarKurva(); }, { passive: false });
+    dragBild(c, {
+      traff: (x, y, w, h) => { let b = -1, bd = 1e9; TON_H.forEach((q, i) => { const dx = fX(m.p[q[0]], w) - x, dy = eqY(m.p[q[1]], h) - y, dd = dx * dx + dy * dy; if (dd < 18 * 18 && dd < bd) { bd = dd; b = i; } }); return b; },
+      flytta: (i, x, y, w, h) => { const q = TON_H[i]; sattFran(m, q[0], xF(x, w)); sattFran(m, q[1], ((h / 2 - y) / (h / 2 - 10)) * DB); begarKurva(); },
+      hjul: (i, upp) => { const qi = TON_H[i][2]; if (qi < 0) return; sattFran(m, qi, m.p[qi] * (upp ? 1.087 : 0.92)); begarKurva(); },
+      dubbel: (i) => { sattFran(m, TON_H[i][1], 0); begarKurva(); },
+    });
   }
-  // TRYCK: in mot ut (tröskel, ratio och knä), med nivån just nu som en prick
-  function ritaTryck() {
-    const c = panel.bild, m = panel.m, [g, w, h] = duk(c);
-    g.clearRect(0, 0, w, h);
-    const ink = farg("--ink"), line = farg("--line"), mute = farg("--mute");
-    const s = Math.min(w, h) - 24, x0 = (w - s) / 2, y0 = (h - s) / 2, LO = -48;
-    const X = (db) => x0 + ((db - LO) / -LO) * s, Y = (db) => y0 + s - ((db - LO) / -LO) * s;
-    g.strokeStyle = line; g.lineWidth = 1; g.fillStyle = mute; g.font = '8px "BLONDA Mono", monospace';
-    for (let db = LO; db <= 0; db += 12) { g.beginPath(); g.moveTo(Math.round(X(db)) + 0.5, y0); g.lineTo(Math.round(X(db)) + 0.5, y0 + s); g.moveTo(x0, Math.round(Y(db)) + 0.5); g.lineTo(x0 + s, Math.round(Y(db)) + 0.5); g.stroke(); if (db > LO) g.fillText(String(db), X(db) + 3, y0 + s - 10); }
-    g.setLineDash([3, 3]); g.beginPath(); g.moveTo(X(LO), Y(LO)); g.lineTo(X(0), Y(0)); g.stroke(); g.setLineDash([]);
-    const thr = m.p[0], slope = 1 - 1 / Math.max(1, m.p[1]), kna = m.p[4], upp = m.p[5];
-    const ut = (db) => { const o = db - thr; let gr = 0; if (kna > 0.01 && o > -kna / 2 && o < kna / 2) { const x = o + kna / 2; gr = (-slope * x * x) / (2 * kna); } else if (o > 0) gr = -slope * o; return db + gr + upp; };
-    g.beginPath(); for (let db = LO; db <= 0; db += 0.5) { const x = X(db), y = klamp(Y(ut(db)), y0, y0 + s); if (db === LO) g.moveTo(x, y); else g.lineTo(x, y); }
-    g.strokeStyle = ink; g.lineWidth = 1.6; g.stroke();
-    const xt = Math.round(X(thr)) + 0.5; g.lineWidth = 1; g.strokeStyle = farg("--a"); g.beginPath(); g.moveTo(xt, y0); g.lineTo(xt, y0 + s); g.stroke();
-  }
-  // KLIPP: in mot ut (taket och det mjuka knät)
-  function ritaKlipp() {
-    const c = panel.bild, m = panel.m, [g, w, h] = duk(c);
-    g.clearRect(0, 0, w, h);
-    const ink = farg("--ink"), line = farg("--line"), mute = farg("--mute");
-    const s = Math.min(w, h) - 24, x0 = (w - s) / 2, y0 = (h - s) / 2, LO = -24, HI = 6;
+
+  // ---------------- in mot ut (kompressor, clipper) och sänkningens historia
+  function ritaInUt(g, x0, y0, s, LO, HI, ut, lodratt, vagratt) {
+    const line = farg("--line"), mute = farg("--mute"), ink = farg("--ink"), a = farg("--a");
     const X = (db) => x0 + ((db - LO) / (HI - LO)) * s, Y = (db) => y0 + s - ((db - LO) / (HI - LO)) * s;
-    g.strokeStyle = line; g.lineWidth = 1; g.fillStyle = mute; g.font = '8px "BLONDA Mono", monospace';
-    for (let db = LO; db <= HI; db += 6) { g.beginPath(); g.moveTo(Math.round(X(db)) + 0.5, y0); g.lineTo(Math.round(X(db)) + 0.5, y0 + s); g.moveTo(x0, Math.round(Y(db)) + 0.5); g.lineTo(x0 + s, Math.round(Y(db)) + 0.5); g.stroke(); if (db > LO) g.fillText(String(db), X(db) + 3, y0 + s - 10); }
-    g.setLineDash([3, 3]); g.beginPath(); g.moveTo(X(LO), Y(LO)); g.lineTo(X(HI), Y(HI)); g.stroke(); g.setLineDash([]);
-    const drive = m.p[0], C = Math.pow(10, m.p[1] / 20), t = C * (1 - 0.6 * m.p[2] * 0.01);
-    const ut = (db) => { const a = Math.pow(10, (db + drive) / 20); const y = a <= t ? a : C - t > 1e-9 ? t + (C - t) * Math.tanh((a - t) / (C - t)) : C; return 20 * Math.log10(y); };
+    g.strokeStyle = line; g.lineWidth = 1; g.fillStyle = mute; g.font = TYP8; g.textBaseline = "top"; g.textAlign = "left";
+    const steg = HI - LO > 40 ? 12 : 6;
+    for (let db = Math.ceil(LO / steg) * steg; db <= HI; db += steg) { const x = Math.round(X(db)) + 0.5, y = Math.round(Y(db)) + 0.5; g.globalAlpha = 0.6; g.beginPath(); g.moveTo(x, y0); g.lineTo(x, y0 + s); g.moveTo(x0, y); g.lineTo(x0 + s, y); g.stroke(); g.globalAlpha = 1; if (db > LO && db < HI) g.fillText(String(db), x + 3, y0 + s - 11); }
+    g.strokeRect(Math.round(x0) + 0.5, Math.round(y0) + 0.5, Math.round(s), Math.round(s));
+    g.setLineDash([3, 3]); g.strokeStyle = mute; g.beginPath(); g.moveTo(X(LO), Y(LO)); g.lineTo(X(HI), Y(HI)); g.stroke(); g.setLineDash([]);
     g.beginPath(); for (let db = LO; db <= HI; db += 0.25) { const x = X(db), y = klamp(Y(ut(db)), y0, y0 + s); if (db === LO) g.moveTo(x, y); else g.lineTo(x, y); }
-    g.strokeStyle = ink; g.lineWidth = 1.6; g.stroke();
-    const yc = Math.round(Y(m.p[1])) + 0.5; g.lineWidth = 1; g.strokeStyle = farg("--a"); g.beginPath(); g.moveTo(x0, yc); g.lineTo(x0 + s, yc); g.stroke();
+    g.strokeStyle = ink; g.lineWidth = 1.8; g.stroke();
+    g.lineTo(X(HI), y0 + s); g.lineTo(X(LO), y0 + s); g.closePath(); g.fillStyle = svagFarg(); g.fill();
+    g.lineWidth = 1.2; g.strokeStyle = a;
+    if (lodratt != null) { const x = Math.round(X(lodratt)) + 0.5; g.beginPath(); g.moveTo(x, y0); g.lineTo(x, y0 + s); g.stroke(); }
+    if (vagratt != null) { const y = Math.round(Y(vagratt)) + 0.5; g.beginPath(); g.moveTo(x0, y); g.lineTo(x0 + s, y); g.stroke(); }
+    g.fillStyle = mute; g.fillText("IN", x0 + s - 16, y0 + s + 4); g.fillText("OUT", x0 + 4, y0 + 4);
   }
-  // BAND: de tre banden över frekvensen, med låtens spektrum bakom och varje bands tröskel som en linje
+  const svagFarg = () => farg("--svag");
+  // sänkningen över tiden: nyast till höger, ju längre ner desto mer
+  function ritaHist(g, x0, y0, w, h, plats, R, rubrik) {
+    const line = farg("--line"), mute = farg("--mute"), ink = farg("--ink"), a = farg("--a");
+    const Y = (db) => y0 + (klamp(Math.abs(db), 0, R) / R) * h;
+    g.strokeStyle = line; g.lineWidth = 1; g.fillStyle = mute; g.font = TYP8; g.textBaseline = "top"; g.textAlign = "left";
+    g.strokeRect(Math.round(x0) + 0.5, Math.round(y0) + 0.5, Math.round(w), Math.round(h));
+    for (let db = 3; db < R; db += R > 12 ? 6 : 3) { const y = Math.round(Y(db)) + 0.5; g.globalAlpha = 0.6; g.beginPath(); g.moveTo(x0, y); g.lineTo(x0 + w, y); g.stroke(); g.globalAlpha = 1; g.fillText("-" + db, x0 + 5, y + 3); }
+    g.textAlign = "right"; g.fillText(rubrik || "GAIN REDUCTION  \u00b7  LAST 8 SECONDS", x0 + w - 6, y0 + 5); g.textAlign = "left";
+    const hh = hist[plats]; if (!hh) return;
+    g.beginPath(); g.moveTo(x0, y0);
+    for (let i = 0; i < HN; i++) g.lineTo(x0 + (i / (HN - 1)) * w, Y(hh.v[(hh.i + i) % HN]));
+    g.lineTo(x0 + w, y0); g.closePath(); g.fillStyle = a; g.globalAlpha = 0.9; g.fill(); g.globalAlpha = 1;
+    g.beginPath(); for (let i = 0; i < HN; i++) { const x = x0 + (i / (HN - 1)) * w, y = Y(hh.v[(hh.i + i) % HN]); if (i) g.lineTo(x, y); else g.moveTo(x, y); }
+    g.strokeStyle = ink; g.lineWidth = 1.3; g.stroke();
+  }
+  // kurva till vänster, historia till höger
+  function ritaKurvaHist(ut, LO, HI, lodratt, vagratt, R) {
+    const c = panel.bild, [g, w, h] = duk(c);
+    g.clearRect(0, 0, w, h);
+    const s = Math.max(60, Math.min(h - 36, w * 0.36)), y0 = (h - s) / 2 - 4;
+    ritaInUt(g, 18, y0, s, LO, HI, ut, lodratt, vagratt);
+    ritaHist(g, 18 + s + 22, y0, w - s - 58, s, panel.m.plats, R);
+  }
+  function ritaTryck() {
+    const m = panel.m, thr = m.p[0], slope = 1 - 1 / Math.max(1, m.p[1]), kna = m.p[4], upp = m.p[5];
+    ritaKurvaHist((db) => { const o = db - thr; let gr = 0; if (kna > 0.01 && o > -kna / 2 && o < kna / 2) { const x = o + kna / 2; gr = (-slope * x * x) / (2 * kna); } else if (o > 0) gr = -slope * o; return db + gr + upp; }, -48, 0, thr, null, 12);
+  }
+  function ritaKlipp() {
+    const m = panel.m, drive = m.p[0], C = Math.pow(10, m.p[1] / 20), t = C * (1 - 0.6 * m.p[2] * 0.01);
+    ritaKurvaHist((db) => { const a = Math.pow(10, (db + drive) / 20); const y = a <= t ? a : C - t > 1e-9 ? t + (C - t) * Math.tanh((a - t) / (C - t)) : C; return 20 * Math.log10(y); }, -24, 6, null, m.p[1], 12);
+  }
+  function ritaTak() {
+    const c = panel.bild, m = panel.m, [g, w, h] = duk(c);
+    g.clearRect(0, 0, w, h);
+    ritaHist(g, 18, 16, w - 36, h - 40, m.plats, 12, "GAIN REDUCTION  \u00b7  LAST 8 SECONDS  \u00b7  CEILING " + m.p[1].toFixed(1) + " dBTP");
+  }
+  // SATURATOR: vågens form in mot ut (linjärt), samma kurva som ljudkärnan använder
+  function ritaVarme() {
+    const c = panel.bild, m = panel.m, [g, w, h] = duk(c);
+    g.clearRect(0, 0, w, h);
+    const line = farg("--line"), mute = farg("--mute"), ink = farg("--ink");
+    const s = Math.min(h - 36, w - 36), x0 = (w - s) / 2, y0 = (h - s) / 2 - 2, X = (v) => x0 + ((v + 1) / 2) * s, Y = (v) => y0 + s - ((v + 1) / 2) * s;
+    g.strokeStyle = line; g.lineWidth = 1; g.strokeRect(Math.round(x0) + 0.5, Math.round(y0) + 0.5, Math.round(s), Math.round(s));
+    g.globalAlpha = 0.6; g.beginPath(); g.moveTo(X(0), y0); g.lineTo(X(0), y0 + s); g.moveTo(x0, Y(0)); g.lineTo(x0 + s, Y(0)); g.stroke(); g.globalAlpha = 1;
+    g.setLineDash([3, 3]); g.strokeStyle = mute; g.beginPath(); g.moveTo(X(-1), Y(-1)); g.lineTo(X(1), Y(1)); g.stroke(); g.setLineDash([]);
+    const k = 0.5 * (Math.pow(10, m.p[0] / 20) - 1), mix = m.p[1] * 0.01, b = 0.15 * Math.min(1, k), tb = Math.tanh(b), norm = k > 1e-6 ? 1 / (k * (1 - tb * tb)) : 0;
+    const f = (v) => (k > 1e-4 ? v + mix * ((Math.tanh(k * v + b) - tb) * norm - v) : v) * Math.pow(10, m.p[2] / 20);
+    g.beginPath(); for (let i = 0; i <= 200; i++) { const v = -1 + i / 100, x = X(v), y = klamp(Y(f(v)), y0, y0 + s); if (i) g.lineTo(x, y); else g.moveTo(x, y); }
+    g.strokeStyle = ink; g.lineWidth = 1.8; g.stroke();
+    g.fillStyle = mute; g.font = TYP8; g.textBaseline = "top"; g.fillText("OUT", x0 + 5, y0 + 5); g.textAlign = "right"; g.fillText("IN", x0 + s - 5, y0 + s - 13); g.textAlign = "left";
+  }
+  // WIDTH: stereobilden efter kedjan, med bredden och monogränsen
+  function ritaBredd() {
+    const c = panel.bild, m = panel.m, [g, w, h] = duk(c);
+    g.clearRect(0, 0, w, h);
+    const line = farg("--line"), mute = farg("--mute"), ink = farg("--ink"), a = farg("--a");
+    const R = Math.min(w * 0.3, h / 2 - 22), cx = w / 2, cy = h / 2 + 4;
+    g.strokeStyle = line; g.lineWidth = 1;
+    g.beginPath(); g.moveTo(cx, cy - R); g.lineTo(cx + R, cy); g.lineTo(cx, cy + R); g.lineTo(cx - R, cy); g.closePath(); g.stroke();
+    g.beginPath(); g.moveTo(cx, cy - R); g.lineTo(cx, cy + R); g.moveTo(cx - R, cy); g.lineTo(cx + R, cy); g.stroke();
+    // bredden som en stapel under bilden: 0 = mono, 100 = som det är, 200 = dubbelt
+    const bw = R * 2, bx = cx - R, by = cy + R + 10;
+    g.fillStyle = svagFarg(); g.fillRect(bx, by, bw, 4); g.fillStyle = a; g.fillRect(cx - (m.p[0] / 200) * R, by, (m.p[0] / 100) * R, 4);
+    g.fillStyle = mute; g.font = TYP8; g.textBaseline = "middle"; g.textAlign = "center";
+    g.fillText("MID", cx, cy - R - 9); g.fillText("L", cx - R * 0.6, cy - R * 0.6); g.fillText("R", cx + R * 0.6, cy - R * 0.6);
+    g.textAlign = "left"; g.fillText(m.p[1] > 20.5 ? "MONO BELOW " + m.p[1].toFixed(0) + " Hz" : "FULL RANGE STEREO", 18, 18);
+    const gn = S.m && S.m.gon; if (!gn) return;
+    g.fillStyle = ink; const n = gn.length / 2, k = R * 0.7071;
+    for (let i = 0; i < n; i++) { const l = gn[2 * i], r = gn[2 * i + 1]; g.fillRect(cx + klamp((r - l) * k, -R, R) - 0.8, cy - klamp((l + r) * k, -R, R) - 0.8, 1.6, 1.6); }
+  }
+
+  // ---------------- MULTIBAND: banden över låtens spektrum; dra delningarna i sidled och trösklarna i höjdled
+  const bandY = (db, h) => 22 + ((0 - db) / 40) * (h - 44);
+  const bandKant = (m, w) => { const x1 = fX(m.p[0], w), x2 = fX(Math.max(m.p[1], m.p[0] * 1.5), w); return [0, x1, x2, w]; };
   function ritaBand() {
     const c = panel.bild, m = panel.m, [g, w, h] = duk(c);
     g.clearRect(0, 0, w, h);
-    const ink = farg("--ink"), line = farg("--line"), mute = farg("--mute"), a = farg("--a");
-    g.lineWidth = 1; g.strokeStyle = line; g.fillStyle = mute; g.font = '8px "BLONDA Mono", monospace'; g.textBaseline = "top";
-    [50, 100, 200, 500, 1000, 2000, 5000, 10000].forEach((f) => { const x = Math.round(fX(f, w)) + 0.5; g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); g.fillText(f >= 1000 ? f / 1000 + "k" : String(f), x + 4, 4); });
-    if (S.m && S.m.spec) { g.fillStyle = farg("--svag"); g.beginPath(); g.moveTo(0, h); const n = S.m.spec.length; for (let i = 0; i < n; i++) g.lineTo(((i + 0.5) / n) * w, h - klamp((S.m.spec[i] + 84) / 84, 0, 1) * h); g.lineTo(w, h); g.fill(); }
-    const x1 = fX(m.p[0], w), x2 = fX(Math.max(m.p[1], m.p[0] * 1.5), w), kant = [0, x1, x2, w], namn = ["LOW", "MID", "HIGH"];
-    const Y = (db) => 18 + ((0 - db) / 40) * (h - 30);   // tröskeln: 0 dB uppe, -40 nere
-    g.textBaseline = "middle";
+    const ink = farg("--ink"), mute = farg("--mute"), a = farg("--a"), line = farg("--line");
+    frekNat(g, w, h); spekBak(g, w, h);
+    const kant = bandKant(m, w), namn = ["LOW", "MID", "HIGH"];
+    g.font = TYP9; g.textBaseline = "middle";
     for (let b = 0; b < 3; b++) {
-      const thr = m.p[2 + b], y = Math.round(Y(thr)) + 0.5, pa = thr < -0.05;
-      g.strokeStyle = pa ? ink : line; g.lineWidth = pa ? 1.6 : 1;
-      g.beginPath(); g.moveTo(kant[b] + 4, y); g.lineTo(kant[b + 1] - 4, y); g.stroke();
+      const thr = m.p[2 + b], y = Math.round(bandY(thr, h)) + 0.5, pa = thr < -0.05, mx = (kant[b] + kant[b + 1]) / 2;
+      if (pa) { g.fillStyle = a; g.globalAlpha = 0.16; g.fillRect(kant[b], y, kant[b + 1] - kant[b], h - y); g.globalAlpha = 1; }
+      g.strokeStyle = pa ? ink : line; g.lineWidth = pa ? 1.8 : 1; g.beginPath(); g.moveTo(kant[b] + 5, y); g.lineTo(kant[b + 1] - 5, y); g.stroke();
       g.fillStyle = pa ? ink : mute; g.textAlign = "center";
-      g.fillText(namn[b] + (pa ? "  " + thr.toFixed(0) + " dB" : "  OFF"), (kant[b] + kant[b + 1]) / 2, y + (y < h - 20 ? 10 : -10));
-      const gn = m.p[8 + b]; if (Math.abs(gn) > 0.05) g.fillText((gn > 0 ? "+" : "") + gn.toFixed(1) + " dB", (kant[b] + kant[b + 1]) / 2, h - 10);
+      g.fillText(namn[b] + (pa ? "  " + thr.toFixed(0) + " dB" : "  \u00b7  DRAG DOWN TO COMPRESS"), mx, y + 12);
+      const gn = m.p[8 + b]; if (Math.abs(gn) > 0.05) g.fillText("LEVEL " + (gn > 0 ? "+" : "") + gn.toFixed(1) + " dB", mx, h - 12);
     }
-    g.textAlign = "left"; g.lineWidth = 1; g.strokeStyle = a;
-    [x1, x2].forEach((x) => { g.beginPath(); g.moveTo(Math.round(x) + 0.5, 0); g.lineTo(Math.round(x) + 0.5, h); g.stroke(); });
+    g.textAlign = "left"; g.lineWidth = 1.4; g.strokeStyle = ink;
+    [1, 2].forEach((i) => { const x = Math.round(kant[i]) + 0.5; g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); handtag(g, x, 34, "\u2194", panel.drag === i - 1); });
   }
-  const spekBak = (g, w, h) => { if (!(S.m && S.m.spec)) return; g.fillStyle = farg("--svag"); g.beginPath(); g.moveTo(0, h); const n = S.m.spec.length; for (let i = 0; i < n; i++) g.lineTo(((i + 0.5) / n) * w, h - klamp((S.m.spec[i] + 84) / 84, 0, 1) * h); g.lineTo(w, h); g.fill(); };
-  const frekNat = (g, w, h) => { g.lineWidth = 1; g.strokeStyle = farg("--line"); g.fillStyle = farg("--mute"); g.font = '8px "BLONDA Mono", monospace'; g.textBaseline = "top"; [50, 100, 200, 500, 1000, 2000, 5000, 10000].forEach((f) => { const x = Math.round(fX(f, w)) + 0.5; g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); g.fillText(f >= 1000 ? f / 1000 + "k" : String(f), x + 4, 4); }); };
-  // LUGN: låtens spektrum, och ovanifrån det som dämpas just nu (ju längre ner, desto mer)
+  function bandDrag(c, m) {
+    dragBild(c, {   // 0, 1 = delningarna; 2, 3, 4 = bandens trösklar
+      traff: (x, y, w, h) => { const k = bandKant(m, w); if (Math.abs(x - k[1]) < 9) return 0; if (Math.abs(x - k[2]) < 9) return 1; for (let b = 0; b < 3; b++) if (x > k[b] && x < k[b + 1] && Math.abs(y - bandY(m.p[2 + b], h)) < 10) return 2 + b; return -1; },
+      flytta: (i, x, y, w, h) => { if (i < 2) sattFran(m, i, xF(x, w)); else sattFran(m, i, -((y - 22) / (h - 44)) * 40); },
+      dubbel: (i) => { if (i >= 2) sattFran(m, i, 0); },
+    });
+  }
+
+  // ---------------- RESONANCE: låtens spektrum, och ovanifrån det som dämpas just nu (ju längre ner, desto mer)
   function ritaLugn() {
     const c = panel.bild, m = panel.m, [g, w, h] = duk(c);
     g.clearRect(0, 0, w, h);
     const ink = farg("--ink"), mute = farg("--mute"), a = farg("--a");
     frekNat(g, w, h); spekBak(g, w, h);
     const x1 = fX(m.p[4], w), x2 = fX(Math.max(m.p[5], m.p[4] * 1.5), w);
-    g.fillStyle = farg("--svag"); g.fillRect(0, 0, x1, h); g.fillRect(x2, 0, w - x2, h);   // utanför området
-    const red = S.m && S.m.red, Y = (db) => 16 + (klamp(-db, 0, 18) / 18) * (h - 28);
-    g.strokeStyle = farg("--line"); g.fillStyle = mute;
-    [-6, -12, -18].forEach((db) => { const y = Math.round(Y(db)) + 0.5; g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); g.fillText(String(db), 4, y + 3); });
+    g.fillStyle = svagFarg(); g.fillRect(0, 0, x1, h); g.fillRect(x2, 0, w - x2, h);   // utanför området
+    const red = S.m && S.m.red, Y = (db) => 20 + (klamp(-db, 0, 18) / 18) * (h - 34);
+    g.strokeStyle = farg("--line"); g.fillStyle = mute; g.font = TYP8; g.textBaseline = "top";
+    [-6, -12, -18].forEach((db) => { const y = Math.round(Y(db)) + 0.5; g.globalAlpha = 0.6; g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); g.globalAlpha = 1; g.fillText(String(db), 5, y + 3); });
     if (red) {
       const n = red.length;
       g.beginPath(); g.moveTo(0, Y(0)); for (let i = 0; i < n; i++) g.lineTo(((i + 0.5) / n) * w, Y(red[i])); g.lineTo(w, Y(0)); g.closePath();
-      g.fillStyle = a; g.globalAlpha = 0.85; g.fill(); g.globalAlpha = 1;
+      g.fillStyle = a; g.globalAlpha = 0.9; g.fill(); g.globalAlpha = 1;
       g.beginPath(); for (let i = 0; i < n; i++) { const x = ((i + 0.5) / n) * w, y = Y(red[i]); if (i) g.lineTo(x, y); else g.moveTo(x, y); }
-      g.strokeStyle = ink; g.lineWidth = 1.4; g.stroke();
+      g.strokeStyle = ink; g.lineWidth = 1.5; g.stroke();
     }
-    if (m.p[7] > 0.5) { g.fillStyle = ink; g.font = '500 9px "BLONDA Mono", monospace'; g.textAlign = "right"; g.fillText("DELTA: YOU HEAR WHAT IS REMOVED", w - 8, h - 14); g.textAlign = "left"; }
+    g.strokeStyle = ink; g.lineWidth = 1.4;
+    [x1, x2].forEach((x, i) => { const xx = Math.round(x) + 0.5; g.beginPath(); g.moveTo(xx, 0); g.lineTo(xx, h); g.stroke(); handtag(g, xx, h - 22, "\u2194", panel.drag === i); });
+    if (m.p[7] > 0.5) { g.fillStyle = ink; g.font = TYP9; g.textAlign = "right"; g.textBaseline = "top"; g.fillText("DELTA  \u00b7  YOU HEAR WHAT IS REMOVED", w - 10, 22); g.textAlign = "left"; }
+    else if (m.p[0] < 0.5) { g.fillStyle = mute; g.font = TYP9; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText("TURN UP DEPTH TO START", w / 2, h / 2); g.textAlign = "left"; }
   }
-  // DYN: kurvan just nu (rör sig med musiken) och varje bands största rörelse som en ring
+  // lodräta kanter som dras i sidled: rattarna i 'vilka' är frekvenser
+  function kantDrag(c, m, vilka) {
+    dragBild(c, {
+      traff: (x, y, w) => { for (let i = 0; i < vilka.length; i++) { const f = i === 1 ? Math.max(m.p[vilka[1]], m.p[vilka[0]] * 1.5) : m.p[vilka[i]]; if (Math.abs(x - fX(f, w)) < 10) return i; } return -1; },
+      flytta: (i, x, y, w) => sattFran(m, vilka[i], xF(x, w)),
+    });
+  }
+
+  // ---------------- DYNAMIC EQ: kurvan just nu (rör sig med musiken); dra banden dit du vill ha dem
   function ritaDyn() {
     const c = panel.bild, m = panel.m, [g, w, h] = duk(c);
     g.clearRect(0, 0, w, h);
     const ink = farg("--ink"), mute = farg("--mute"), a = farg("--a");
-    frekNat(g, w, h); spekBak(g, w, h);
-    const y = (db) => h / 2 - (db / DB) * (h / 2 - 8);
-    g.strokeStyle = farg("--line"); g.fillStyle = mute;
-    [-12, -6, 0, 6, 12].forEach((db) => { const yy = Math.round(y(db)) + 0.5; g.globalAlpha = db === 0 ? 1 : 0.5; g.beginPath(); g.moveTo(0, yy); g.lineTo(w, yy); g.stroke(); g.globalAlpha = 1; if (db) g.fillText((db > 0 ? "+" : "") + db, 4, yy + 3); });
+    frekNat(g, w, h); spekBak(g, w, h); dbNat(g, w, (db) => eqY(db, h), [-12, -6, 0, 6, 12]);
+    // så långt varje band kan gå (streckat), och kurvan just nu (heldragen, fylld)
+    const Q = m.p[9];
+    g.setLineDash([3, 3]); g.strokeStyle = mute; g.lineWidth = 1;
+    for (let b = 0; b < 3; b++) {
+      const f0 = m.p[3 * b], r = m.p[3 * b + 2]; if (Math.abs(r) < 0.05) continue;
+      g.beginPath();
+      for (let i = 0; i <= 120; i++) { const f = 20 * Math.pow(1000, i / 120), x = fX(f, w), A = Math.pow(10, r / 40), xx = f / f0, re = 1 - xx * xx, nn = (xx * A) / Q, dd = xx / (A * Q); const db = 10 * Math.log10((re * re + nn * nn) / (re * re + dd * dd)); if (i) g.lineTo(x, eqY(db, h)); else g.moveTo(x, eqY(db, h)); }
+      g.stroke();
+    }
+    g.setLineDash([]);
     const red = S.m && S.m.red;
     if (red) {
       const n = red.length;
-      g.beginPath(); for (let i = 0; i < n; i++) { const x = ((i + 0.5) / n) * w, yy = y(red[i]); if (i) g.lineTo(x, yy); else g.moveTo(x, yy); }
-      g.strokeStyle = ink; g.lineWidth = 1.6; g.stroke();
-      g.lineTo(w, y(0)); g.lineTo(0, y(0)); g.closePath(); g.fillStyle = a; g.globalAlpha = 0.3; g.fill(); g.globalAlpha = 1;
+      g.beginPath(); for (let i = 0; i < n; i++) { const x = ((i + 0.5) / n) * w, yy = eqY(red[i], h); if (i) g.lineTo(x, yy); else g.moveTo(x, yy); }
+      g.strokeStyle = ink; g.lineWidth = 1.8; g.stroke();
+      g.lineTo(w, eqY(0, h)); g.lineTo(0, eqY(0, h)); g.closePath(); g.fillStyle = a; g.globalAlpha = 0.45; g.fill(); g.globalAlpha = 1;
     }
-    g.textBaseline = "middle"; g.textAlign = "center"; g.font = '500 9px "BLONDA Mono", monospace';
     for (let b = 0; b < 3; b++) {
-      const x = fX(m.p[3 * b], w), yy = y(m.p[3 * b + 2]);
-      g.setLineDash([2, 3]); g.strokeStyle = mute; g.lineWidth = 1; g.beginPath(); g.moveTo(x, y(0)); g.lineTo(x, yy); g.stroke(); g.setLineDash([]);
-      g.beginPath(); g.arc(x, yy, 9, 0, 7); g.fillStyle = farg("--bg"); g.fill(); g.strokeStyle = ink; g.lineWidth = 1.2; g.stroke();
-      g.fillStyle = ink; g.fillText(String(b + 1), x, yy + 0.5);
+      const x = fX(m.p[3 * b], w), yy = eqY(m.p[3 * b + 2], h);
+      handtag(g, x, yy, String(b + 1), panel.drag === b);
+      g.fillStyle = mute; g.font = TYP8; g.textBaseline = "middle"; g.textAlign = "center"; g.fillText("THR " + m.p[3 * b + 1].toFixed(0), x, yy + (m.p[3 * b + 2] > 0 ? (yy < 30 ? 19 : -19) : (yy > h - 30 ? -19 : 19))); g.textAlign = "left";
     }
-    g.textAlign = "left";
+    if (!m.p[2] && !m.p[5] && !m.p[8]) { g.fillStyle = mute; g.font = TYP9; g.textAlign = "center"; g.textBaseline = "top"; g.fillText("DRAG A BAND DOWN TO CUT OR UP TO BOOST WHEN IT GETS LOUD  \u00b7  SCROLL FOR Q  \u00b7  SHIFT-DRAG FOR THRESHOLD", w / 2, h - 18); g.textAlign = "left"; }
   }
-  // sänkningen som stapel uppifrån (0 till -18 dB)
+  function dynDrag(c, m) {
+    let y0 = 0, t0 = 0;
+    dragBild(c, {
+      traff: (x, y, w, h) => { let b = -1, bd = 1e9; for (let i = 0; i < 3; i++) { const dx = fX(m.p[3 * i], w) - x, dy = eqY(m.p[3 * i + 2], h) - y, dd = dx * dx + dy * dy; if (dd < 18 * 18 && dd < bd) { bd = dd; b = i; } } if (b >= 0) { y0 = y; t0 = m.p[3 * b + 1]; } return b; },
+      flytta: (i, x, y, w, h, e) => {
+        if (e && e.shiftKey) { sattFran(m, 3 * i + 1, t0 + (y0 - y) * 0.25); return; }   // Shift: tröskeln
+        sattFran(m, 3 * i, xF(x, w)); sattFran(m, 3 * i + 2, ((h / 2 - y) / (h / 2 - 10)) * DB);
+      },
+      hjul: (i, upp) => sattFran(m, 9, m.p[9] * (upp ? 1.087 : 0.92)),
+      dubbel: (i) => sattFran(m, 3 * i + 2, 0),
+    });
+  }
+
+  // ---------------- DE-ESSER: diskanten som mäts, och hyllan som sänks
+  function ritaEss() {
+    const c = panel.bild, m = panel.m, [g, w, h] = duk(c);
+    g.clearRect(0, 0, w, h);
+    const ink = farg("--ink"), mute = farg("--mute"), a = farg("--a");
+    frekNat(g, w, h); spekBak(g, w, h); dbNat(g, w, (db) => eqY(db, h), [-12, -6, 0]);
+    const x0 = fX(m.p[0], w), nu = S.m ? S.m.v[MV.GR + m.plats] : 0;
+    g.fillStyle = a; g.globalAlpha = 0.14; g.fillRect(x0, 0, w - x0, h); g.globalAlpha = 1;
+    // hyllan just nu: halva sänkningen vid frekvensen, hela ovanför
+    const hylla = (f, db) => { const A = Math.pow(10, db / 40), x = f / m.p[0], x2 = x * x, n = (A * x2 - 1) * (A * x2 - 1) + A * x2 * 2, d = (x2 - A) * (x2 - A) + A * x2 * 2; return 10 * Math.log10((A * A * n) / d); };
+    const kurva = (db, stil) => { g.beginPath(); for (let i = 0; i <= 160; i++) { const f = 20 * Math.pow(1000, i / 160), x = fX(f, w), y = eqY(Math.abs(db) < 0.01 ? 0 : hylla(f, db), h); if (i) g.lineTo(x, y); else g.moveTo(x, y); } stil(); };
+    kurva(-m.p[2], () => { g.setLineDash([3, 3]); g.strokeStyle = mute; g.lineWidth = 1; g.stroke(); g.setLineDash([]); });
+    kurva(nu, () => { g.strokeStyle = ink; g.lineWidth = 1.8; g.stroke(); g.lineTo(w, eqY(0, h)); g.lineTo(0, eqY(0, h)); g.closePath(); g.fillStyle = a; g.globalAlpha = 0.45; g.fill(); g.globalAlpha = 1; });
+    g.strokeStyle = ink; g.lineWidth = 1.4; const xx = Math.round(x0) + 0.5; g.beginPath(); g.moveTo(xx, 0); g.lineTo(xx, h); g.stroke(); handtag(g, xx, h - 22, "\u2194", panel.drag === 0);
+    g.fillStyle = mute; g.font = TYP9; g.textBaseline = "top"; g.textAlign = "left"; g.fillText(m.p[1] > -0.05 ? "LOWER THE THRESHOLD TO START" : "LISTENS ABOVE " + (m.p[0] / 1000).toFixed(1) + " kHz", x0 + 12, 22);
+  }
+
+  // sänkningen som stapel uppifrån (0 till 18 dB)
   function ritaGr(c, db) {
     const [g, w, h] = duk(c);
     g.clearRect(0, 0, w, h);
-    const ink = farg("--ink"), mute = farg("--mute"), top = 22, bot = h - 10, R = 18;
-    g.fillStyle = farg("--svag"); g.fillRect(w / 2 - 5, top, 10, bot - top);
-    const d = klamp(Math.abs(db), 0, R); g.fillStyle = ink; g.fillRect(w / 2 - 5, top, 10, (d / R) * (bot - top));
-    g.fillStyle = mute; g.font = '7.5px "BLONDA Mono", monospace'; g.textAlign = "center"; g.fillText("GR", w / 2, 8);
-    g.fillStyle = ink; g.font = '9px "BLONDA Mono", monospace'; g.fillText(d < 0.05 ? "0.0" : (db > 0 ? "+" : "-") + d.toFixed(1), w / 2, 18);
+    const ink = farg("--ink"), mute = farg("--mute"), top = 34, bot = h - 12, R = 18;
+    g.fillStyle = svagFarg(); g.fillRect(w / 2 - 6, top, 12, bot - top);
+    const d = klamp(Math.abs(db), 0, R); g.fillStyle = ink; g.fillRect(w / 2 - 6, top, 12, (d / R) * (bot - top));
+    g.fillStyle = mute; g.font = TYP8; g.textAlign = "center"; g.textBaseline = "top"; g.fillText("GR", w / 2, 6);
+    [6, 12].forEach((v) => { const y = top + (v / R) * (bot - top); g.fillRect(w / 2 + 9, Math.round(y), 4, 1); });
+    g.fillStyle = ink; g.font = TYP9; g.fillText(d < 0.05 ? "0.0" : (db > 0 ? "+" : "-") + d.toFixed(1), w / 2, 18);
     g.textAlign = "left";
   }
 
   // ---------------------------------------------------------------------------------------- vågformen
-  // Vågformen visar både originalet och mastern (hela låten, räknad i bakgrunden efter varje ändring).
-  // Den man lyssnar på ritas i bläck, den andra i gult bakom eller framför, så att skillnaden syns.
+  // Två lager, som i en riktig masteringsvy: mastern i mörk ton, originalet i ljus. Den med större utslag ligger
+  // bakom, så att båda alltid syns. Mastern räknas om för hela låten efter varje ändring.
+  // Streckade linjer: limiterns tak (gult) och -6 dB. Zoom i sidled (hjulet eller knappen) och i höjdled (AMP).
+  const V = { zoom: 1, amp: 1, x0: 0 };   // x0 = vyns vänsterkant som andel av låten
+  const blanda = (a, b, k) => { const p = (c) => { const m = /^#?([0-9a-f]{6})$/i.exec(c.trim()); const n = m ? parseInt(m[1], 16) : 0x808080; return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }; const x = p(a), y = p(b); return "rgb(" + x.map((v, i) => Math.round(v + (y[i] - v) * k)).join(",") + ")"; };
+  function vagVy() { const bredd = 1 / V.zoom; V.x0 = klamp(V.x0, 0, 1 - bredd); return [V.x0, bredd]; }
   function ritaVag() {
     const c = $("#vag canvas"), [g, w, h] = duk(c);
     g.clearRect(0, 0, w, h);
     const t = S.cur; if (!t || !t.ok || !t.peaks) return;
     const mp = S.full && S.full.peaks && S.full.peaks.length === t.peaks.length ? S.full.peaks : null;
-    const pos = S.m ? S.m.v[MV.LAGE] / t.n : 0, px = pos * w, n = t.peaks.length / 2, mid = h / 2, amp = h / 2 - 8;
-    const ink = farg("--ink"), mute = farg("--mute"), a = farg("--a");
-    if (S.loop) { g.fillStyle = ink; g.globalAlpha = 0.08; g.fillRect((S.loop[0] / t.n) * w, 0, ((S.loop[1] - S.loop[0]) / t.n) * w, h); g.globalAlpha = 1; }
-    const hord = S.orig || !mp ? t.peaks : mp, annan = !mp ? null : S.orig ? mp : t.peaks;
-    const kol = (pk, i, j) => { let mn = 1, mx = -1; for (let k = i; k < j; k++) { if (pk[2 * k] < mn) mn = pk[2 * k]; if (pk[2 * k + 1] > mx) mx = pk[2 * k + 1]; } return [mid - klamp(mx, -1, 1) * amp, mid - klamp(mn, -1, 1) * amp]; };
+    const pos = S.m ? S.m.v[MV.LAGE] / t.n : 0, n = t.peaks.length / 2, mid = h / 2, amp = (h / 2 - 10) * V.amp;
+    // följ med när uppspelningen lämnar vyn
+    let [v0, vb] = vagVy();
+    if (V.zoom > 1 && S.m && S.m.v[MV.SPELAR] && !V.drar && (pos < v0 || pos > v0 + vb)) { V.x0 = pos - vb * 0.1; [v0, vb] = vagVy(); }
+    const X = (andel) => ((andel - v0) / vb) * w;
+    const ink = farg("--ink"), bg = farg("--bg"), mute = farg("--mute"), a = farg("--a"), line = farg("--line");
+    const fM = ink, fO = blanda(bg, ink, 0.34), fMs = blanda(bg, ink, 0.55), fOs = blanda(bg, ink, 0.2);   // spelat och ospelat
+    // nivålinjer
+    g.lineWidth = 1; g.font = TYP8; g.textBaseline = "middle";
+    const niva = (db, f, txt) => { const y = Math.pow(10, db / 20) * amp; if (y > h / 2 - 2) return; g.strokeStyle = f; g.setLineDash([5, 4]); [mid - y, mid + y].forEach((yy) => { g.beginPath(); g.moveTo(0, Math.round(yy) + 0.5); g.lineTo(w, Math.round(yy) + 0.5); g.stroke(); }); g.setLineDash([]); if (txt) { g.fillStyle = f === a ? ink : mute; g.textAlign = "right"; g.fillText(txt, w - 6, mid - y - 7); g.textAlign = "left"; } };
+    g.strokeStyle = line; g.beginPath(); g.moveTo(0, Math.round(mid) + 0.5); g.lineTo(w, Math.round(mid) + 0.5); g.stroke();
+    niva(-6, line, "-6 dB");
+    const lim = t.mods.filter((m) => m.typ === 4 && m.on).sort((p, q) => q.pos - p.pos)[0];
+    // vågorna
+    const px = X(pos);
+    const kol = (pk, i, j) => { let mn = 1, mx = -1; for (let k = i; k < j; k++) { if (pk[2 * k] < mn) mn = pk[2 * k]; if (pk[2 * k + 1] > mx) mx = pk[2 * k + 1]; } return [mid - klamp(mx * amp, -mid, mid), mid - klamp(mn * amp, -mid, mid)]; };
     for (let x = 0; x < w; x++) {
-      const i = Math.min(n - 1, Math.floor((x / w) * n)), j = Math.min(n, Math.max(i + 1, Math.floor(((x + 1) / w) * n)));
-      const [h1, h2] = kol(hord, i, j);
-      const ritaHord = () => { g.fillStyle = x < px ? ink : mute; g.fillRect(x, h1, 1, Math.max(1, h2 - h1)); };
-      if (!annan) { ritaHord(); continue; }
-      const [a1, a2] = kol(annan, i, j);
-      const ritaAnnan = () => { g.fillStyle = a; g.fillRect(x, a1, 1, Math.max(1, a2 - a1)); };
-      if (a2 - a1 >= h2 - h1) { ritaAnnan(); ritaHord(); } else { ritaHord(); ritaAnnan(); }   // den större bakom
+      const i = klamp(Math.floor((v0 + (x / w) * vb) * n), 0, n - 1), j = klamp(Math.floor((v0 + ((x + 1) / w) * vb) * n), i + 1, n);
+      const spelat = x < px;
+      const [o1, o2] = kol(t.peaks, i, j);
+      const ritaO = () => { g.fillStyle = spelat ? fO : fOs; g.fillRect(x, o1, 1, Math.max(1, o2 - o1)); };
+      if (!mp) { g.fillStyle = spelat ? fM : fMs; g.fillRect(x, o1, 1, Math.max(1, o2 - o1)); continue; }
+      const [m1, m2] = kol(mp, i, j);
+      const ritaM = () => { g.fillStyle = spelat ? fM : fMs; g.fillRect(x, m1, 1, Math.max(1, m2 - m1)); };
+      if (m2 - m1 > o2 - o1 + 0.5) { ritaM(); ritaO(); } else { ritaO(); ritaM(); }   // den större bakom
     }
-    g.fillStyle = ink; g.fillRect(Math.round(px), 0, 1, h);
-    if (mp) {   // liten förklaring uppe till vänster
-      g.font = '8px "BLONDA Mono", monospace'; g.textBaseline = "middle";
-      const rad = (x, f, txt) => { g.fillStyle = f; g.fillRect(x, 7, 7, 7); g.fillStyle = mute; g.fillText(txt, x + 12, 11); return x + 12 + g.measureText(txt).width + 14; };
-      const x2 = rad(10, S.orig ? a : ink, "MASTER"); rad(x2, S.orig ? ink : a, "ORIGINAL");
-    }
+    if (lim) niva(lim.p[1], a, "CEILING " + lim.p[1].toFixed(1) + " dB");
+    if (S.loop) { const l0 = X(S.loop[0] / t.n), l1 = X(S.loop[1] / t.n); g.fillStyle = a; g.globalAlpha = 0.22; g.fillRect(l0, 0, l1 - l0, h); g.globalAlpha = 1; g.fillStyle = a; g.fillRect(l0, 0, 1, h); g.fillRect(l1 - 1, 0, 1, h); }
+    if (px >= 0 && px <= w) { g.fillStyle = a; g.fillRect(Math.round(px) - 1, 0, 2, h); }
+    // förklaring uppe till vänster: den man hör är understruken
+    const hor = S.refHor && S.ref && S.ref.state === "done" ? 2 : S.orig ? 1 : 0;
+    g.font = TYP8; g.textBaseline = "middle";
+    let x = 10;
+    const rad = (f, txt, aktiv) => { g.fillStyle = f; g.fillRect(x, 8, 8, 8); g.strokeStyle = mute; g.lineWidth = 0.5; g.strokeRect(x + 0.25, 8.25, 7.5, 7.5); g.fillStyle = aktiv ? ink : mute; g.fillText(txt, x + 13, 12.5); const tw = g.measureText(txt).width; if (aktiv) g.fillRect(x + 13, 18, tw, 1); x += 13 + tw + 16; };
+    if (mp) { rad(fM, "MASTER", hor === 0); rad(fO, "ORIGINAL", hor === 1); } else rad(fM, S.full && S.full.state === "run" ? "ORIGINAL  \u00b7  RENDERING THE MASTER \u2026" : "ORIGINAL", true);
+    // tid i hörnet när man har zoomat in
+    if (V.zoom > 1) { g.fillStyle = mute; g.textAlign = "left"; g.fillText(tidTxt((v0 * t.n) / t.fs) + " \u2013 " + tidTxt(((v0 + vb) * t.n) / t.fs), 10, h - 10); }
+    // en smal översikt längst ner som visar var i låten vyn ligger
+    if (V.zoom > 1) { g.fillStyle = line; g.fillRect(0, h - 3, w, 3); g.fillStyle = ink; g.fillRect(v0 * w, h - 3, Math.max(4, vb * w), 3); }
   }
   (function vagMus() {
     const c = $("#vag canvas"); let x0 = null, drog = false;
-    const samp = (e) => { const r = c.getBoundingClientRect(); return Math.round(klamp((e.clientX - r.left) / r.width, 0, 1) * S.cur.n); };
-    c.onpointerdown = (e) => { if (!S.cur || !S.cur.ok) return; c.setPointerCapture(e.pointerId); x0 = e.clientX; drog = false; };
+    const andel = (cx) => { const r = c.getBoundingClientRect(), [v0, vb] = vagVy(); return klamp(v0 + ((cx - r.left) / r.width) * vb, 0, 1); };
+    const samp = (cx) => Math.round(andel(cx) * S.cur.n);
+    c.onpointerdown = (e) => { if (!S.cur || !S.cur.ok) return; c.setPointerCapture(e.pointerId); x0 = e.clientX; drog = false; V.drar = true; };
     c.onpointermove = (e) => {
       if (x0 == null || !c.hasPointerCapture(e.pointerId)) return;
       if (Math.abs(e.clientX - x0) > 5) drog = true;
-      if (drog) { const r = c.getBoundingClientRect(), a = Math.round(klamp((x0 - r.left) / r.width, 0, 1) * S.cur.n), b = samp(e); S.loop = a < b ? [a, b] : [b, a]; }
+      if (drog) { const a = samp(x0), b = samp(e.clientX); S.loop = a < b ? [a, b] : [b, a]; }
     };
     c.onpointerup = (e) => {
+      V.drar = false;
       if (x0 == null) return; x0 = null;
       if (drog && S.loop && S.loop[1] - S.loop[0] > S.cur.fs * 0.05) { Bridge.send({ t: "loop", a: S.loop[0], b: S.loop[1] }); Bridge.send({ t: "seek", pos: S.loop[0] }); }
-      else { if (drog) { S.loop = null; Bridge.send({ t: "loop", a: 0, b: 0 }); } Bridge.send({ t: "seek", pos: samp(e) }); }
+      else { if (drog) { S.loop = null; Bridge.send({ t: "loop", a: 0, b: 0 }); } Bridge.send({ t: "seek", pos: samp(e.clientX) }); }
     };
     c.ondblclick = () => { S.loop = null; Bridge.send({ t: "loop", a: 0, b: 0 }); };
+    // hjulet zoomar kring pekaren; i sidled (styrplatta) flyttar det vyn
+    c.addEventListener("wheel", (e) => {
+      if (!S.cur || !S.cur.ok) return;
+      e.preventDefault();
+      if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) { V.x0 += (e.deltaX / c.getBoundingClientRect().width) / V.zoom; vagVy(); return; }
+      sattZoom(V.zoom * (e.deltaY < 0 ? 1.25 : 0.8), e.clientX);
+    }, { passive: false });
+    function sattZoom(z, cx) {
+      const r = c.getBoundingClientRect(), k = cx == null ? 0.5 : klamp((cx - r.left) / r.width, 0, 1);
+      const fast = V.x0 + k / V.zoom;   // punkten under pekaren ska ligga kvar
+      V.zoom = klamp(z, 1, 6); V.x0 = fast - k / V.zoom; vagVy();
+      $("#vzoom").textContent = "ZOOM " + Math.round(V.zoom * 100) + " %";
+    }
+    $("#vzoom").onclick = () => sattZoom(V.zoom >= 5.9 ? 1 : V.zoom < 2 ? 2 : V.zoom < 4 ? 4 : 6, null);
+    $("#vamp").onclick = () => { V.amp = V.amp >= 4 ? 1 : V.amp * 2; $("#vamp").textContent = "AMP " + V.amp * 100 + " %"; };
   })();
 
   // ---------------------------------------------------------------------------------------- mätarna
@@ -689,13 +947,9 @@
   let grVisad = 0;
   function bild() {
     ritaVag(); ritaSpektrum(); ritaStaplar(); ritaGon(); ritaKorr(); ritaTal();
-    if (panel) {
-      if (panel.m.typ === 1 && panel.bild) ritaTon();
-      if (panel.m.typ === 2 && panel.bild) ritaTryck();
-      if (panel.m.typ === 5 && panel.bild) ritaKlipp();
-      if (panel.m.typ === 6 && panel.bild) ritaBand();
-      if (panel.m.typ === 8 && panel.bild) ritaLugn();
-      if (panel.m.typ === 9 && panel.bild) ritaDyn();
+    if (panel && panel.bild) {
+      const RITA = { 1: ritaTon, 2: ritaTryck, 3: ritaBredd, 4: ritaTak, 5: ritaKlipp, 6: ritaBand, 7: ritaVarme, 8: ritaLugn, 9: ritaDyn, 10: ritaEss };
+      (RITA[panel.m.typ] || (() => {}))();
       if (panel.grm) { const db = S.m ? S.m.v[MV.GR + panel.m.plats] : 0; grVisad = Math.abs(db) > Math.abs(grVisad) ? db : grVisad + (db - grVisad) * 0.25; ritaGr(panel.grm, grVisad); }
     }
     requestAnimationFrame(bild);
@@ -745,7 +999,6 @@
   // ---------------------------------------------------------------------------------------- från bryggan
   Bridge.on.init = (m) => {
     S.version = m.version || ""; S.defs = m.defs; S.web = !!m.web;
-    S.defs.forEach((d) => { if (NAMN[d.id]) d.namn = NAMN[d.id]; });
     try { const s = m.store ? JSON.parse(m.store) : null; if (s && typeof s === "object") { S.spar = Object.assign(S.spar, s); if (!S.spar.kedjor || typeof S.spar.kedjor !== "object") S.spar.kedjor = {}; if (!S.spar.presets || typeof S.spar.presets !== "object") S.spar.presets = {}; } } catch (e) { /* trasig sparfil: b\u00f6rja om */ }
     S.match = S.spar.match !== false; S.bits = S.spar.bits === 16 ? 16 : 24;
     sattTema(S.spar.tema === "mork" || S.spar.tema === "ljus" ? S.spar.tema : window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "mork" : "ljus");
@@ -774,7 +1027,7 @@
     Bridge.send({ t: "loop", a: 0, b: 0 }); Bridge.send({ t: "ab", orig: S.orig, ref: S.refHor }); Bridge.send({ t: "match", on: S.match }); Bridge.send({ t: "reset" });
     ritaAllt();
   };
-  Bridge.on.m = (m) => { S.m = m; };
+  Bridge.on.m = (m) => { S.m = m; histIn(); };
   Bridge.on.full = (m) => { if (!S.cur || m.id !== S.cur.id) return; S.full = m.state === "done" ? m : Object.assign({}, S.full || {}, { state: "run", p: m.p }); };
   Bridge.on.exp = (m) => {
     if (m.state === "run") { S.expP = m.p; $("#exp").textContent = "EXPORTING " + Math.round(m.p * 100) + " %"; return; }
@@ -809,7 +1062,7 @@
     const t = S.tracks.find((x) => x.id === m.id); if (!t) return;
     t.batch = m.state === "run" ? { state: "run", p: m.p } : m;
     if (m.state === "done" && m.mods) {   // AUTO i batch: låten får den kedjan, så att den finns där när man öppnar låten
-      S.spar.kedjor[t.nyckel] = m.mods.map((x) => ({ typ: x.typ, on: x.on !== false, p: x.p.slice() }));
+      S.spar.kedjor[t.nyckel] = modsFran(m.mods).map((x) => ({ typ: x.typ, on: x.on, pos: x.pos, p: x.p.slice() }));
       if (t === S.cur && t.ok) { S.angra = { id: t.id, mods: kopia(t.mods) }; t.mods = modsFran(m.mods); kedjaTillMotor(); }
       spara();
     }

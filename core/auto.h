@@ -13,13 +13,13 @@ namespace blonda { namespace master {
 
 class Auto {
 public:
-    static constexpr int kPlatser = 5;   // TON, LUGN, TRYCK, BREDD, TAK i den ordningen (typ 0 = används inte)
-    enum { pTon, pLugn, pTryck, pBredd, pTak };
+    static constexpr int kPlatser = 6;   // TON, LUGN, TRYCK, BREDD, KLIPP, TAK i den ordningen (typ 0 = används inte)
+    enum { pTon, pLugn, pTryck, pBredd, pKlipp, pTak };
     struct Resultat {
         double lufsIn = kTyst, tpIn = kTyst, lufsUt = kTyst, tpUt = kTyst, lraUt = 0;
         double vasst = 0;                // hur mycket diskanten sticker ut (dB; under ca 1 = inget att göra)
         int flagga = 0;                  // 0 = målet nått, 1 = stannade före målet (annars krossas dynamiken), 2 = nivåratten i botten/toppen
-        int typ[kPlatser] = {0, 0, 0, 0, 0};
+        int typ[kPlatser] = {0, 0, 0, 0, 0, 0};
         double p[kPlatser][kMaxParam] = {};
     };
     Resultat res;
@@ -61,7 +61,7 @@ public:
         if (off.klar()) {
             res.lufsUt = off.m.mat.ls.integrerad(); res.tpUt = lin2db(off.m.mat.tpMax); res.lraUt = off.m.mat.ls.lra();
             const double felet = mal - res.lufsUt;
-            const bool nara = std::abs(felet) <= 0.15;
+            const bool nara = std::abs(felet) <= 0.08;
             // går det inte längre? (under 7 LU mellan topp och ljudstyrka är dynamiken redan hårt pressad)
             const bool krossas = felet > 0.15 && (res.tpUt - res.lufsUt) < 7.0;
             if (nara) { res.flagga = 0; fas = kKlar; return 1.0; }
@@ -94,20 +94,22 @@ private:
     double bandDb(double f0, double f1) const { const double e = effekt(accM, f0, f1); return (e > 1e-30 ? 10.0 * std::log10(e) : -300.0) - 10.0 * std::log10(std::log2(f1 / f0)); }
 
     void stallKedja() {
-        static const int typer[kPlatser] = {kTon, kLugn, kTryck, kBredd, kTak};
+        static const int typer[kPlatser] = {kTon, kLugn, kTryck, kBredd, kKlipp, kTak};
         for (int s = 0; s < kPlatser; ++s) {
             const int t = typer[s]; const PluggDef& d = pluggDef(t);
             for (int i = 0; i < kMaxParam; ++i) res.p[s][i] = i < d.antal ? d.p[i].std : 0.0;
         }
         // ---- TON: klangbalansen mot en typisk färdig master (dB per oktav, relativt mellanregistret)
         static const double kant[5][2] = {{40, 120}, {150, 500}, {500, 2000}, {2000, 6000}, {6000, 16000}};
-        static const double onskat[5] = {4.0, 2.0, 0.0, -3.0, -8.0};
+        static const double onskat[5] = {6.5, 2.1, 0.0, -16.7, -15.3};   // medianen av 45 färdiga mastrar i 16 stilar (dec 2026)
         double d[5], medel = 0;
         const double f1max = fs * 0.45;
         for (int b = 0; b < 5; ++b) d[b] = bandDb(kant[b][0], std::min(kant[b][1], f1max)) - onskat[b];
         for (int b = 1; b <= 3; ++b) medel += d[b] / 3.0;
-        // halva avvikelsen rättas, först efter 2 dB, och aldrig mer än 2,5 dB
-        auto ratta = [&](int b) { const double a = d[b] - medel; if (std::abs(a) < 2.0) return 0.0; return std::min(2.5, std::max(-2.5, -0.5 * (a - (a > 0 ? 2.0 : -2.0)))); };
+        // Stilarna skiljer sig mycket (en sömnlåt är 15 dB mörkare än en klubblåt), så klangen rättas bara lite och bara
+        // när avvikelsen ser ut som ett fel och inte som en stil: inget under 4 dB, mest (1 dB) vid 7 dB, och inget
+        // över 10 dB – så långt från det vanliga är det ett val, inte ett misstag.
+        auto ratta = [&](int b) { const double a = d[b] - medel, x = std::abs(a); if (x < 4.0 || x > 10.0) return 0.0; const double k = x <= 7.0 ? (x - 4.0) / 3.0 : (10.0 - x) / 3.0; return a > 0 ? -k : k; };
         res.typ[pTon] = kTon;
         double* t = res.p[pTon];
         t[0] = 25;                                   // low cut 25 Hz
@@ -131,33 +133,44 @@ private:
             }
             const double toppar = antal ? sum / antal : 0.0;
             const double overskott = std::max(0.0, d[3] - medel - 2.0);
-            res.vasst = 4.0 * toppar + 0.25 * std::max(0.0, storst - 2.0) + overskott;   // många små toppar, en stor, eller för mycket övre mellanregister
-            if (res.vasst >= 1.0 && f1 > f0 * 1.5) {
+            res.vasst = 4.0 * toppar + 0.25 * std::max(0.0, storst - 2.0) + std::min(1.0, 0.2 * overskott);   // en ljus stil är inte vass: överskottet väger lätt   // många små toppar, en stor, eller för mycket övre mellanregister
+            if (res.vasst >= 0.4 && f1 > f0 * 1.5) {   // 0,4: ungefär varannan färdig master i mätningen
                 res.typ[pLugn] = kLugn;
                 double* q = res.p[pLugn];
-                q[0] = std::min(60.0, 20.0 + 10.0 * res.vasst);   // djup: försiktigt, pluggen dämpar ändå bara det som sticker ut
+                q[0] = std::min(60.0, 15.0 + 15.0 * res.vasst);   // djup: försiktigt, pluggen dämpar ändå bara det som sticker ut
                 q[4] = 1500; q[5] = std::min(12000.0, f1max);     // bara där det vassa sitter
             }
         }
-        // ---- TRYCK: bara om låten är mycket mer dynamisk än målet ger plats för
+        // ---- TRYCK: alltid lite lim (1,5:1 strax över låtens medelnivå, ungefär 1–2 dB på de starka partierna).
+        // Är låten mycket mer dynamisk än målet ger plats för tar den i mer. Sömnmusik får den lättaste handen.
         const double over = (res.tpIn - res.lufsIn) - (tak - mal);
-        if (over > 3.0) {
+        {
             res.typ[pTryck] = kTryck;
             double* c = res.p[pTryck];
-            c[0] = std::min(0.0, std::max(-40.0, res.lufsIn + 3.0)); c[1] = std::min(2.5, 1.4 + 0.12 * (over - 3.0));
+            const bool lugn = mal < -16.0;
+            c[0] = std::min(0.0, std::max(-40.0, res.lufsIn + (over > 3.0 ? 3.0 : 5.0)));
+            c[1] = over > 3.0 ? std::min(2.5, 1.5 + 0.12 * (over - 3.0)) : (lugn ? 1.3 : 1.5);
             c[2] = 30; c[3] = 200; c[4] = 8; c[5] = 0; c[6] = 100; c[7] = 80;
         }
         // ---- BREDD: mono i basen om sidorna har mycket bas (ger problem på vinyl, klubb och små högtalare)
         const double em = effekt(accM, 30, 120), es = effekt(accS, 30, 120);
-        if (em > 1e-30 && es > em * 0.063) { res.typ[pBredd] = kBredd; res.p[pBredd][0] = 100; res.p[pBredd][1] = 110; }   // sidan över -12 dB mot mitten
+        if (em > 1e-30 && es > em * 0.01) { res.typ[pBredd] = kBredd; res.p[pBredd][0] = 100; res.p[pBredd][1] = 110; }   // sidan över -20 dB mot mitten
         // ---- TAK och nivån
         res.typ[pTak] = kTak;
         res.p[pTak][1] = tak; res.p[pTak][2] = 100;
         niva = std::min(18.0, std::max(-12.0, mal - res.lufsIn));
+        // ---- KLIPP: måste limitern ta mer än 3 dB av topparna tar en mjuk clipper hand om hälften först (högst 3 dB)
+        klippIn = 0;
+        const double skava = niva + res.tpIn - tak;
+        if (skava > 3.0) {
+            const double tar = std::min(3.0, skava / 2.0), c = -1.0;
+            klippIn = std::min(12.0, std::max(0.0, c + tar - res.tpIn));
+            if (klippIn + res.tpIn - c > 0.5) { res.typ[pKlipp] = kKlipp; res.p[pKlipp][0] = klippIn; res.p[pKlipp][1] = c; res.p[pKlipp][2] = 50; } else klippIn = 0;
+        }
         skrivNiva();
     }
     // nivån: uppåt med TAK:s förstärkning, nedåt med TON:s utnivå
-    void skrivNiva() { res.p[pTak][0] = std::max(0.0, niva); res.p[pTon][14] = std::min(0.0, niva); }
+    void skrivNiva() { const double rest = niva - klippIn; res.p[pTak][0] = std::max(0.0, rest); res.p[pTon][14] = std::min(0.0, rest); }   // clipperns drivning är redan en del av nivån
 
     void nyttVarv() {
         ++varv; fas = kVarv;
@@ -170,7 +183,7 @@ private:
     }
 
     const float* il = nullptr; const float* ir = nullptr; long long N = 0, pos = 0;
-    double fs = 48000, mal = -14, tak = -1, niva = 0;
+    double fs = 48000, mal = -14, tak = -1, niva = 0, klippIn = 0;
     int fas = kKlar, varv = 0, bn = 0;
     Offline off;
     Fft fft {kFft};

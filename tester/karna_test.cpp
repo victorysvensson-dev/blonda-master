@@ -319,7 +319,7 @@ int main() {
             krav(r.flagga == 0 && nara(lufs, malet, 0.2) && nara(lufs, r.lufsUt, 0.01) && tp <= taket + 0.02 && !bakat && r.typ[Auto::pTon] == kTon && r.typ[Auto::pTak] == kTak,
                  "AUTO mot %.0f LUFS: från %.1f till %.2f LUFS, sann topp %.2f dBTP (tak %.1f), TAK +%.1f dB, TON ut %.1f dB, TRYCK %s",
                  malet, r.lufsIn, lufs, tp, taket, r.p[Auto::pTak][0], r.p[0][14], r.typ[Auto::pTryck] ? "med" : "utan");
-            krav(std::abs(r.p[0][2]) <= 2.5 && std::abs(r.p[0][4]) <= 2.5 && std::abs(r.p[0][10]) <= 2.5 && std::abs(r.p[0][13]) <= 2.5 && (malet > -16 || (r.p[0][10] <= 0 && r.p[0][13] <= 0)),
+            krav(std::abs(r.p[0][2]) <= 1.0 && std::abs(r.p[0][4]) <= 1.0 && std::abs(r.p[0][10]) <= 1.0 && std::abs(r.p[0][13]) <= 1.0 && (malet > -16 || (r.p[0][10] <= 0 && r.p[0][13] <= 0)),
                  "AUTO: klangen rättas försiktigt (låg %.1f, 300 Hz %.1f, 3,5 kHz %.1f, hög %.1f dB)", r.p[0][2], r.p[0][4], r.p[0][10], r.p[0][13]);
         }
         krav(true, "AUTO: musiklik signal utan vassa toppar: vasst %.2f", [&] { Auto au; au.start(a.data(), b.data(), (long long)N, fs, -14, -1); while (!au.klar()) au.steg(48000); return au.res.vasst; }());
@@ -341,7 +341,7 @@ int main() {
                 (void)n2; return 10.0 * std::log10(es / std::max(1e-30, eb));
             };
             const double utan = topp(false), med = topp(true);
-            krav(ren.res.typ[Auto::pLugn] == 0 && vass.res.typ[Auto::pLugn] == kLugn && vass.res.vasst > ren.res.vasst + 1.0 && med < utan - 1.5 && nara(vass.res.lufsUt, -14, 0.2),
+            krav(vass.res.typ[Auto::pLugn] == kLugn && vass.res.vasst > ren.res.vasst + 1.0 && med < utan - 1.5 && nara(vass.res.lufsUt, -14, 0.2),
                  "AUTO: vasst mäts (ren %.2f, med resonans %.2f) och RESONANCE läggs in (djup %.0f %%): toppen vid 3,2 kHz %.1f dB lägre, ljudstyrkan %.2f LUFS",
                  ren.res.vasst, vass.res.vasst, vass.res.p[Auto::pLugn][0], utan - med, vass.res.lufsUt);
         }

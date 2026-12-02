@@ -7,6 +7,17 @@ Steg ett (den här versionen) är fristående: man lägger in egna ljudfiler. Po
 Steg två blir synken: inskickade låtar och demos listas i programmet, och mastern sparas som en egen version
 bredvid originalet (originalet skrivs aldrig över), för admin och editors.
 
+## 0.7.0
+
+AUTO gör mer, och är inmätt mot riktig musik: 45 färdiga BLONDA-mastrar i 16 stilar (afro house, amapiano, baile funk, chill house, jazz, grekiskt, lofi, lounge, vaggvisor, minimal techno, relax, sömn m.fl.).
+
+- **Klangmålet var fel** (satt mot testsignaler) och gjorde nästan alla låtar tunnare och ljusare. Nu är det medianen av de 45 mastrarna, och EQ rättar högst 1 dB och bara det som ser ut som ett fel – inte det som är en stil (en sömnlåt är 15 dB mörkare än en klubblåt och ska få vara det).
+- **COMPRESSOR alltid:** lite lim, 1,5:1 strax över låtens medelnivå (1,3:1 för sömnmål). Mer om låten är mycket dynamisk.
+- **RESONANCE oftare:** från vasshet 0,4 (ungefär varannan låt i mätningen), djup 15–60 %. En ljus stil räknas inte längre som vass.
+- **WIDTH oftare:** mono i basen när sidorna har bas över -20 dB mot mitten (förr -12).
+- **CLIPPER:** när limitern annars måste ta mer än 3 dB av topparna (LOUD och CLUB) tar en mjuk clipper hälften först.
+- Mätt på de 45: alla når målet (-14 LUFS inom 0,15), sann topp under -1 dBTP, och LRA ändras högst några tiondelar.
+
 ## 0.6.1
 
 - **AUTO när låtar läggs till:** nya låtar analyseras och får sin kedja direkt, i bakgrunden, utan att något exporteras. Sedan lyssnar man, justerar och exporterar. Inställning i AUTO-menyn (SPOTIFY från början, eller OFF eller annat mål). Låtar som redan har en sparad kedja lämnas i fred.

@@ -284,8 +284,8 @@ with sync_playwright() as p:
     pg.screenshot(path=f"{UT}/20_hog_vag.png")
     # DELTA är en knapp
     pg.click("#kedja .pl8.ny >> nth=0"); pg.click("#meny button:has-text('RESONANCE')"); pg.wait_for_timeout(300)
-    kn = pg.locator(".rvaxel .kn"); fore = pg.evaluate("__master.S.cur.mods.find(m => m.typ === 8).p[7]"); kn.click(); pg.wait_for_timeout(100)
-    krav(fore == 0 and pg.evaluate("__master.S.cur.mods.find(m => m.typ === 8).p[7]") == 1 and "on" in kn.get_attribute("class"), "DELTA är en av/på-knapp")
+    kn = pg.locator(".rvaxel .kn"); fore = pg.evaluate("__master.S.cur.mods[__master.S.vald].p[7]"); kn.click(); pg.wait_for_timeout(100)
+    krav(fore == 0 and pg.evaluate("__master.S.cur.mods[__master.S.vald].p[7]") == 1 and "on" in kn.get_attribute("class"), "DELTA är en av/på-knapp")
     kn.click(); pg.screenshot(path=f"{UT}/21_delta.png")
     # AUTO när låtar läggs till (inställning; SPOTIFY från början): kedjan ställs i bakgrunden, inget exporteras
     krav(pg.evaluate("delete __master.S.spar.autoIn, 1") == 1 and True, "inställningen nollställd")

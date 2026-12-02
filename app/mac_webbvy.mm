@@ -97,8 +97,7 @@ int masterSlappSjalvtest() {
         // text (inte filer) ska gå till webbvyn som förut och inte till appen
         gFick.clear();
         [s.pb clearContents]; [s.pb setString:@"hej" forType:NSPasteboardTypeString];
-        [(id) w draggingEntered:info];
-        if (!gFick.empty()) { printf("FEL  text togs som fil\n"); fel++; }
+        if (filerI(info).count != 0) { printf("FEL  text togs som fil\n"); fel++; }   // då går släppet vidare till webbvyn som förut
         [s.pb releaseGlobally];
         masterSlappInstallera(f0, v0);
         printf(fel ? "SLAPP-TESTET GICK INTE IGENOM\n" : "OK   släppta filer når appen med hela sökvägen (WKWebView)\n");

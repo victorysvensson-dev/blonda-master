@@ -135,7 +135,7 @@ const Bridge = (() => {
       arbB.postMessage({ t: "batch1", id: it.id, fil: f.fil, kedjaMods: it.mods, auto: it.auto, bits });
     });
   }
-  async function batch(items, bits) {
+  async function batch(items, bits, torr) {   // torr = bara analys: AUTO ställer kedjorna, inget exporteras
     if (batchPagar) return;
     batchPagar = true;
     const ut = [], sedda = new Set();
@@ -144,6 +144,7 @@ const Bridge = (() => {
     for (const it of items) {
       const r = await batchEn(it, bits);
       if (!r.ok) { on.batch && on.batch({ t: "batch", id: it.id, state: "fel", fel: r.fel }); continue; }
+      if (torr) { ut.push(null); on.batch && on.batch({ t: "batch", id: it.id, state: "done", torr: true, lufsIn: r.m.lufsIn, lufs: r.m.lufs, tp: r.m.tp, lra: r.m.lra, mods: r.m.auto ? r.m.mods : null }); continue; }
       const m = r.m, bas = filer.get(it.id).namn.replace(/\.[^.]+$/, "");
       let namn = bas + "_MASTER.wav";
       for (let k = 2; sedda.has(namn.toLowerCase()); k++) namn = bas + "_MASTER " + k + ".wav";
@@ -152,8 +153,8 @@ const Bridge = (() => {
       rader.push(['"' + namn.replace(/"/g, '""') + '"', tal(m.lufsIn), tal(m.lufs), tal(m.tp), m.lra.toFixed(1), m.bits, m.fs].join(","));
       on.batch && on.batch({ t: "batch", id: it.id, state: "done", namn, lufsIn: m.lufsIn, lufs: m.lufs, tp: m.tp, lra: m.lra, mods: m.auto ? m.mods : null });
     }
-    let slut = { t: "batch", state: "klar", antal: ut.length, namn: null };
-    if (ut.length) {
+    let slut = { t: "batch", state: "klar", antal: ut.length, namn: null, torr: !!torr };
+    if (ut.length && !torr) {
       ut.push({ namn: "BLONDA MASTER report.csv", data: new TextEncoder().encode(rader.join("\r\n") + "\r\n") });
       const l = await spara("BLONDA_MASTER_batch.zip", zip(ut));
       if (l.ok) slut.namn = l.namn; else slut.fel = l.fel;
@@ -293,7 +294,7 @@ const Bridge = (() => {
       case "seek": case "loop": case "ab": case "match": case "reset": case "visa": post(m); break;
       case "ref": refId = m.id && filer.get(m.id) ? m.id : null; refLufs = null; if (!refId) { post({ t: "ref" }); on.ref && on.ref({ t: "ref", id: null, state: "none" }); } else refStart(); break;
       case "auto": if (nu) { clearTimeout(analysT); autoPagar = true; arb.postMessage({ t: "auto", id: nu.id, lufs: m.lufs, tak: m.tak }); } break;
-      case "batch": batch(m.items, m.bits); break;
+      case "batch": batch(m.items, m.bits, !!m.torr); break;
       case "export": if (nu && kedja) { clearTimeout(analysT); arb.postMessage({ t: "export", id: nu.id, kedja, bits: m.bits }); } break;
       case "kurva": {
         if (!calc) break;

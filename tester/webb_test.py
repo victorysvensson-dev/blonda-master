@@ -69,6 +69,7 @@ with sync_playwright() as p:
     krav(len(pg.evaluate("__master.S.defs")) == 11, "pluggarnas rattar kommer från ljudkärnan (tio pluggar)")
     pg.screenshot(path=f"{UT}/01_tom.png")
 
+    pg.evaluate("__master.S.spar.autoIn = 'OFF'")   # testerna nedan utgår från den enkla kedjan; AUTO vid inläsning testas sist
     with pg.expect_file_chooser() as fc: pg.click("#add")
     fc.value.set_files([f"{TMP}/Ton 1k -20.wav", f"{TMP}/Musik 44k.wav"])
     pg.wait_for_function("__master.S.cur && __master.S.cur.ok", timeout=20000)
@@ -247,7 +248,10 @@ with sync_playwright() as p:
     # batch: AUTO mot -11 på båda låtarna -> en zip med två WAV och en rapport
     import zipfile, io
     pg.click("#batch"); pg.wait_for_timeout(200); pg.screenshot(path=f"{UT}/11_batchmeny.png")
-    with pg.expect_download(timeout=120000) as dl: pg.click("#meny button:has-text('LOUD') >> nth=0")
+    pg.click("#meny button:has-text('LOUD') >> nth=0")   # steg 1: förbered (AUTO ställer kedjorna)
+    pg.wait_for_function("!__master.S.batchPagar && __master.S.tracks.every(t => t.batch && t.batch.state === 'done' && t.batch.torr)", timeout=90000)
+    pg.wait_for_timeout(600); pg.click("#batch"); pg.wait_for_timeout(200)
+    with pg.expect_download(timeout=120000) as dl: pg.click("#meny button:has-text(\"EACH TRACK'S OWN CHAIN\")")   # steg 2: exportera
     zp = f"{TMP}/batch.zip"; dl.value.save_as(zp)
     z = zipfile.ZipFile(zp)
     krav(z.testzip() is None and sorted(z.namelist()) == ["BLONDA MASTER report.csv", "Musik 44k_MASTER.wav", "Ton 1k -20_MASTER.wav"], f"batch: zip med {', '.join(sorted(z.namelist()))}")
@@ -283,6 +287,24 @@ with sync_playwright() as p:
     kn = pg.locator(".rvaxel .kn"); fore = pg.evaluate("__master.S.cur.mods.find(m => m.typ === 8).p[7]"); kn.click(); pg.wait_for_timeout(100)
     krav(fore == 0 and pg.evaluate("__master.S.cur.mods.find(m => m.typ === 8).p[7]") == 1 and "on" in kn.get_attribute("class"), "DELTA är en av/på-knapp")
     kn.click(); pg.screenshot(path=f"{UT}/21_delta.png")
+    # AUTO när låtar läggs till (inställning; SPOTIFY från början): kedjan ställs i bakgrunden, inget exporteras
+    krav(pg.evaluate("delete __master.S.spar.autoIn, 1") == 1 and True, "inställningen nollställd")
+    import shutil; shutil.copy(f"{TMP}/Musik 44k.wav", f"{TMP}/Ny 44k.wav")
+    ned = []; pg.on("download", lambda d: ned.append(d))
+    with pg.expect_file_chooser() as fc: pg.click("#add")
+    fc.value.set_files([f"{TMP}/Ny 44k.wav"])
+    pg.wait_for_function("(() => { const t = __master.S.tracks.find(t => t.name === 'Ny 44k.wav'); return t && t.batch && t.batch.state === 'done' && !__master.S.batchPagar; })()", timeout=60000)
+    pg.click("#lista >> text=Ny 44k.wav")
+    pg.wait_for_function("__master.S.cur && __master.S.cur.name === 'Ny 44k.wav' && __master.S.full && __master.S.full.state === 'done'", timeout=30000)
+    f = pg.evaluate("({lufs: __master.S.full.lufs, torr: __master.S.cur.batch.torr, typer: __master.S.cur.mods.map(m => m.typ).join()})")
+    krav(f["torr"] and abs(f["lufs"] + 14) < 0.25 and not ned, f"ny låt får AUTO direkt (SPOTIFY): kedjan {f['typer']} ger {f['lufs']:.2f} LUFS, inget exporteras")
+    pg.screenshot(path=f"{UT}/22_auto_in.png")
+    # BATCH: förbered alla mot APPLE MUSIC utan att exportera
+    pg.click("#batch"); pg.wait_for_timeout(150); pg.screenshot(path=f"{UT}/23_batchmeny.png")
+    pg.click("#meny button:has-text('APPLE MUSIC') >> nth=0")
+    pg.wait_for_function("!__master.S.batchPagar && __master.S.tracks.every(t => t.batch && t.batch.state === 'done' && t.batch.torr)", timeout=90000)
+    pg.wait_for_function("__master.S.full && __master.S.full.state === 'done' && Math.abs(__master.S.full.lufs + 16) < 0.3", timeout=30000)
+    krav(not ned and pg.evaluate("__master.S.tracks.length") == 3, f"BATCH förbereder alla tre mot APPLE MUSIC: den öppna låten ger {pg.evaluate('__master.S.full.lufs'):.2f} LUFS, inget exporteras")
     krav(not logs, "inga fel eller varningar i konsolen" + ("" if not logs else ": " + " | ".join(logs[:6])))
     b.close()
 

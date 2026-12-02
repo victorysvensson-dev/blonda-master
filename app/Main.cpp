@@ -674,13 +674,11 @@ private:
             lista->push_back(std::move(b));
         }
         const int bits = (int)m["bits"] == 16 ? 16 : 24;
-        const auto start = lista->empty() ? juce::File() : lista->front().fil.getParentDirectory();
-        valjare = std::make_unique<juce::FileChooser>("Choose a folder for the masters", start);
-        valjare->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories, [this, lista, bits](const juce::FileChooser& fc) {
-            const auto mapp = fc.getResult();
-            if (mapp == juce::File() || !mapp.isDirectory() || lista->empty()) { batchSkicka({}, "klar", [](juce::DynamicObject& o) { o.setProperty("antal", 0); o.setProperty("avbrutet", true); }); return; }
+        // torr = bara analys: AUTO ställer varje låts kedja, ingenting skrivs till disk (ingen mapp behövs)
+        const bool torr = (bool)m["torr"];
+        auto kor = [this, lista, bits, torr](const juce::File& mapp) {
             batchPagar = true;
-            poolB.addJob([this, lista, bits, mapp] {
+            poolB.addJob([this, lista, bits, mapp, torr] {
                 juce::StringArray rader; rader.add("File,LUFS in,LUFS out,True peak (dBTP),LRA (LU),Bits,Sample rate (Hz)");
                 int antal = 0;
                 const auto t1 = [](double v) { return v > -99 ? juce::String(v, 1) : juce::String(); };
@@ -709,7 +707,17 @@ private:
                         lufsIn = au->res.lufsIn; modsUt = autoMods(au->res);
                         mods.clear();
                         for (int s = 0; s < bm::Auto::kPlatser; ++s) if (au->res.typ[s]) { Mod md; md.typ = au->res.typ[s]; for (int k = 0; k < bm::kMaxParam; ++k) md.p[k] = au->res.p[s][k]; mods.push_back(md); }
-                    } else {
+                        if (torr) {   // AUTO har redan kört hela låten genom kedjan: siffrorna finns
+                            const double lufs = au->res.lufsUt, tp = au->res.tpUt, lra = au->res.lraUt; const int flagga = au->res.flagga;
+                            ++antal;
+                            batchSkicka(id, "done", [lufsIn, lufs, tp, lra, modsUt, flagga](juce::DynamicObject& o) {
+                                o.setProperty("lufsIn", tal(lufsIn)); o.setProperty("lufs", tal(lufs)); o.setProperty("tp", tal(tp)); o.setProperty("lra", tal(lra)); o.setProperty("flagga", flagga); o.setProperty("torr", true);
+                                o.setProperty("mods", modsUt);
+                            });
+                            continue;
+                        }
+                    } else if (torr) { continue; }   // bara analys utan AUTO: inget att göra
+                    else {
                         auto o = std::make_unique<bm::Offline>(); o->m.forbered(l->fs);
                         o->start(il, ir, n, nullptr, nullptr);
                         while (!o->klar()) { framsteg(0.3 * (double)o->steg(65536) / (double)o->totalt()); if (stang.load()) return; }
@@ -736,15 +744,27 @@ private:
                         if (modsUt.isArray()) o.setProperty("mods", modsUt);
                     });
                 }
-                if (antal > 0) mapp.getChildFile("BLONDA MASTER report.csv").replaceWithText(rader.joinIntoString("\r\n") + "\r\n");
+                if (antal > 0 && !torr) mapp.getChildFile("BLONDA MASTER report.csv").replaceWithText(rader.joinIntoString("\r\n") + "\r\n");
                 const auto mappNamn = mapp.getFileName();
                 juce::Component::SafePointer<Huvud> jag(this);
-                juce::MessageManager::callAsync([jag, antal, mappNamn] {
+                juce::MessageManager::callAsync([jag, antal, mappNamn, torr] {
                     if (jag == nullptr) return;
                     jag->batchPagar = false;
-                    auto o = medd("batch"); o->setProperty("state", "klar"); o->setProperty("antal", antal); o->setProperty("namn", "the folder " + mappNamn); jag->skicka(o.get());
+                    auto o = medd("batch"); o->setProperty("state", "klar"); o->setProperty("antal", antal); o->setProperty("namn", "the folder " + mappNamn); o->setProperty("torr", torr); jag->skicka(o.get());
                 });
             });
+        };
+        if (torr) {
+            if (lista->empty()) batchSkicka({}, "klar", [](juce::DynamicObject& o) { o.setProperty("antal", 0); o.setProperty("torr", true); });
+            else kor(juce::File());
+            return;
+        }
+        const auto start = lista->empty() ? juce::File() : lista->front().fil.getParentDirectory();
+        valjare = std::make_unique<juce::FileChooser>("Choose a folder for the masters", start);
+        valjare->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories, [this, lista, kor](const juce::FileChooser& fc) {
+            const auto mapp = fc.getResult();
+            if (mapp == juce::File() || !mapp.isDirectory() || lista->empty()) { batchSkicka({}, "klar", [](juce::DynamicObject& o) { o.setProperty("antal", 0); o.setProperty("avbrutet", true); }); return; }
+            kor(mapp);
         });
     }
 

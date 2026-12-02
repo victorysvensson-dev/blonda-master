@@ -7,6 +7,11 @@ Steg ett (den här versionen) är fristående: man lägger in egna ljudfiler. Po
 Steg två blir synken: inskickade låtar och demos listas i programmet, och mastern sparas som en egen version
 bredvid originalet (originalet skrivs aldrig över), för admin och editors.
 
+## 0.6.1
+
+- **AUTO när låtar läggs till:** nya låtar analyseras och får sin kedja direkt, i bakgrunden, utan att något exporteras. Sedan lyssnar man, justerar och exporterar. Inställning i AUTO-menyn (SPOTIFY från början, eller OFF eller annat mål). Låtar som redan har en sparad kedja lämnas i fred.
+- **BATCH i två steg:** 1 förbered alla (AUTO ställer kedjorna, inget exporteras), 2 exportera alla med varje låts egen kedja.
+
 ## 0.6.0
 
 - **Släpp låtar på Mac-appen:** omgjort i grunden. Webbvyn (hela fönstret) lämnar nu själv över släppta filer till appen. Testas i varje Mac-bygge med ett låtsat släpp mot en riktig webbvy.

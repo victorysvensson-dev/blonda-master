@@ -142,7 +142,7 @@
       const bt = t.batch;
       if (bt && bt.state === "run") info = "MASTERING " + Math.round(bt.p * 100) + " %";
       else if (bt && bt.state === "vantar") info = "WAITING";
-      else if (bt && bt.state === "done") info = "DONE  \u00b7  " + lu(bt.lufsIn) + " \u2192 " + lu(bt.lufs, "LUFS") + "  \u00b7  " + lu(bt.tp, "dBTP");
+      else if (bt && bt.state === "done") info = (bt.torr ? "AUTO  \u00b7  " : "DONE  \u00b7  ") + lu(bt.lufsIn) + " \u2192 " + lu(bt.lufs, "LUFS") + "  \u00b7  " + lu(bt.tp, "dBTP");
       else if (bt && bt.state === "fel") info = "FAILED: " + String(bt.fel || "").toUpperCase();
       else if (t.err) info = t.err.toUpperCase();
       else if (t.laddar) info = "READING \u2026";
@@ -372,24 +372,44 @@
   function autoMeny(vid) {
     const rader = [{ rubrik: "AUTO MASTER TO" }];
     MAL.forEach((m) => rader.push({ t: m.namn, s: m.lufs + " LUFS  \u00b7  " + TAK_DB + " dBTP", f: () => { if (!S.cur || !S.cur.ok || S.autoPagar) return; S.autoPagar = true; S.autoP = 0; Bridge.send({ t: "auto", lufs: m.lufs, tak: TAK_DB }); ritaAllt(); } }));
+    rader.push({ rubrik: "WHEN TRACKS ARE ADDED: AUTO MASTER THEM TO" });
+    const vald = autoIn();
+    [{ namn: "OFF" }].concat(MAL).forEach((m) => rader.push({ t: m.namn, s: (m.lufs ? m.lufs + " LUFS" : "KEEP THE PLAIN CHAIN") + ((vald ? vald.namn : "OFF") === m.namn ? "  \u00b7  SELECTED" : ""), f: () => { S.spar.autoIn = m.namn; spara(); toast(m.namn === "OFF" ? "New tracks are left as they are." : "New tracks are analyzed and auto mastered for " + m.namn + "."); } }));
     oppnaMeny(vid, rader);
+  }
+  // F\u00f6rbered: AUTO st\u00e4ller kedjan f\u00f6r en eller flera l\u00e5tar i bakgrunden, utan att exportera n\u00e5got.
+  // L\u00e5tarna k\u00f6as, s\u00e5 att nya kan l\u00e4ggas till medan andra r\u00e4knas.
+  const KO = [];
+  const malMed = (namn) => MAL.find((m) => m.namn === namn) || null;
+  const autoIn = () => (S.spar.autoIn === "OFF" ? null : malMed(S.spar.autoIn) || MAL[0]);   // m\u00e5let f\u00f6r nya l\u00e5tar (fr\u00e5n b\u00f6rjan SPOTIFY)
+  function forbered(lista, mal) {
+    lista.forEach((t) => { if (t.err || KO.some((k) => k.t === t)) return; t.batch = { state: "vantar", p: 0 }; KO.push({ t, mal }); });
+    pumpa(); ritaLista();
+  }
+  function pumpa() {
+    if (S.batchPagar || !KO.length) return;
+    S.batchPagar = true; S.torr = true;
+    const items = KO.splice(0).map((k) => ({ id: k.t.id, auto: { lufs: k.mal.lufs, tak: TAK_DB }, mods: null }));
+    S.torrAntal = items.length;
+    Bridge.send({ t: "batch", items, bits: S.bits, torr: true });
+    ritaAllt();
   }
   function batchMeny(vid) {
     const start = (hur) => {
       const lista = S.tracks.filter((t) => !t.err);
       if (!lista.length) return;
-      S.batchPagar = true;
+      S.batchPagar = true; S.torr = false;
       lista.forEach((t) => (t.batch = { state: "vantar", p: 0 }));
       const items = lista.map((t) => ({ id: t.id, auto: hur.auto || null, mods: hur.auto ? null : (hur.mods ? hur.mods() : t === S.cur && t.ok ? kopia(t.mods) : sparadKedja(t.nyckel) || standardKedja()).slice().sort((x, y) => x.pos - y.pos).map((m) => ({ typ: m.typ, on: m.on, p: m.p.slice() })) }));
       Bridge.send({ t: "batch", items, bits: S.bits });
       ritaAllt();
     };
     const n = S.tracks.filter((t) => !t.err).length;
-    const rader = [{ rubrik: "MASTER AND EXPORT ALL " + n + " TRACKS  \u00b7  " + S.bits + " BIT" }];
-    rader.push({ t: "EACH TRACK'S OWN CHAIN", s: "AS SAVED PER TRACK", f: () => start({}) });
-    rader.push({ rubrik: "ANALYZE EACH TRACK AND AUTO MASTER TO" });
-    MAL.forEach((m) => rader.push({ t: m.namn, s: m.lufs + " LUFS  \u00b7  " + TAK_DB + " dBTP", f: () => start({ auto: { lufs: m.lufs, tak: TAK_DB } }) }));
-    rader.push({ rubrik: "SAME PRESET ON ALL" });
+    const rader = [{ rubrik: "1  \u00b7  PREPARE: AUTO SETS EVERY TRACK'S CHAIN, NOTHING IS EXPORTED" }];
+    MAL.forEach((m) => rader.push({ t: m.namn, s: m.lufs + " LUFS  \u00b7  LISTEN AND TWEAK AFTERWARDS", f: () => forbered(S.tracks.filter((t) => !t.err), m) }));
+    rader.push({ rubrik: "2  \u00b7  EXPORT ALL " + n + " TRACKS  \u00b7  " + S.bits + " BIT" });
+    rader.push({ t: "EACH TRACK'S OWN CHAIN", s: "AS PREPARED OR TWEAKED PER TRACK", f: () => start({}) });
+    rader.push({ rubrik: "OR EXPORT WITH THE SAME PRESET ON ALL" });
     FABRIK.forEach((f) => rader.push({ t: f.namn, s: f.vad, f: () => start({ mods: () => fabrikMods(f) }) }));
     Object.keys(S.spar.presets || {}).sort().forEach((k) => rader.push({ t: k, s: "YOURS", f: () => start({ mods: () => modsFran(S.spar.presets[k]) }) }));
     oppnaMeny(vid, rader);
@@ -1035,12 +1055,14 @@
     ritaAllt();
   };
   Bridge.on.tracks = (m) => {
-    let forsta = null;
+    let forsta = null; const nya = [];
     m.list.forEach((f) => {
       if (S.tracks.some((t) => t.id === f.id)) return;
       const t = { id: f.id, name: f.name, nyckel: f.name + "|" + (f.size || ""), ok: false, laddar: false, err: null, mods: [] };
       S.tracks.push(t); if (!forsta) forsta = t;
+      if (!S.spar.kedjor[t.nyckel]) nya.push(t);   // l\u00e5tar som redan har en sparad kedja l\u00e4mnas i fred
     });
+    if (nya.length && autoIn()) forbered(nya, autoIn());
     if (forsta && (!S.cur || !S.cur.ok)) valj(forsta); else ritaAllt();
   };
   Bridge.on.loaded = (m) => {
@@ -1081,9 +1103,11 @@
   Bridge.on.batch = (m) => {
     if (m.state === "klar") {
       S.batchPagar = false;
+      if (m.torr || S.torr) { S.torr = false; ritaAllt(); if (m.antal && !KO.length) toast("AUTO  \u00b7  " + m.antal + " track" + (m.antal === 1 ? " is" : "s are") + " analyzed and set. Listen and tweak, then EXPORT or BATCH. UNDO takes the old chain back.", 9000); pumpa(); return; }
       if (m.avbrutet) { S.tracks.forEach((t) => { if (t.batch && t.batch.state === "vantar") t.batch = null; }); ritaAllt(); return; }   // man stängde mapprutan
       ritaAllt();
       const fel = S.tracks.filter((t) => t.batch && t.batch.state === "fel").length;
+      pumpa();
       toast(m.fel ? "Batch: " + m.fel : m.antal ? "Batch done  \u00b7  " + m.antal + " track" + (m.antal === 1 ? "" : "s") + " in " + m.namn + (fel ? "  \u00b7  " + fel + " failed" : "") : "Batch: nothing was exported.", 12000);
       return;
     }

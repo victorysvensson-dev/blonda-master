@@ -15,7 +15,7 @@ static void* gVem = nullptr;
 static NSArray<NSURL*>* filerI(id<NSDraggingInfo> info) {
     NSPasteboard* pb = [info draggingPasteboard];
     if (pb == nil) return @[];
-    NSArray* u = [pb readObjectsForClasses:@[[NSURL class]] options:@{ NSPasteboardURLReadingFileURLsOnly: @YES }];
+    NSArray* u = [pb readObjectsForClasses:@[[NSURL class]] options:@{ NSPasteboardURLReadingFileURLsOnlyKey: @YES }];
     return u != nil ? u : @[];
 }
 

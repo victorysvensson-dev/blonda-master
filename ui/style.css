@@ -220,3 +220,5 @@ main > section { min-height: 0; min-width: 0; }
   .grp { flex: 1 1 30%; border-bottom: 1px solid var(--line); }
 }
 @media (max-width: 1400px) { .pl8 .nm { font-size: 9.5px; letter-spacing: .04em; } .pl8 { padding-left: 10px; padding-right: 8px; } }
+.vkn .kn.gul { background: var(--a); color: var(--a-ink); border-color: var(--a); }
+.vkn [hidden] { display: none; }

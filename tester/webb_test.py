@@ -260,6 +260,18 @@ with sync_playwright() as p:
     pg.wait_for_function("!__master.S.batchPagar", timeout=20000)
     krav(pg.evaluate("__master.S.tracks.every(t => t.batch && t.batch.state === 'done')"), "batch: båda låtarna står som klara i listan")
     pg.wait_for_timeout(300); pg.screenshot(path=f"{UT}/12_batch_klar.png")
+    # slingan: dra i vågformen gör en, och den ska gå lätt att ta bort
+    vb = pg.locator("#vag canvas").bounding_box(); vy = vb["y"] + vb["height"] / 2
+    def slinga():
+        pg.mouse.move(vb["x"] + vb["width"] * 0.3, vy); pg.mouse.down(); pg.mouse.move(vb["x"] + vb["width"] * 0.6, vy, steps=6); pg.mouse.up(); pg.wait_for_timeout(200)
+        return pg.evaluate("!!__master.S.loop") and pg.locator("#vloop").is_visible()
+    ok1 = slinga(); pg.screenshot(path=f"{UT}/19_slinga.png"); pg.click("#vloop"); pg.wait_for_timeout(150)
+    krav(ok1 and pg.evaluate("!__master.S.loop") and not pg.locator("#vloop").is_visible(), "slinga: knappen CLEAR LOOP syns och tar bort den")
+    ok2 = slinga(); pg.keyboard.press("Escape"); pg.wait_for_timeout(150)
+    krav(ok2 and pg.evaluate("!__master.S.loop"), "slinga: Esc tar bort den")
+    ok3 = slinga(); pg.mouse.click(vb["x"] + vb["width"] * 0.45, vy); pg.wait_for_timeout(150); inne = pg.evaluate("!!__master.S.loop")
+    pg.mouse.click(vb["x"] + vb["width"] * 0.85, vy); pg.wait_for_timeout(150)
+    krav(ok3 and inne and pg.evaluate("!__master.S.loop"), "slinga: klick inuti behåller den, klick utanför tar bort den")
     krav(not logs, "inga fel eller varningar i konsolen" + ("" if not logs else ": " + " | ".join(logs[:6])))
     b.close()
 

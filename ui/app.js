@@ -753,6 +753,7 @@
   function ritaVag() {
     const c = $("#vag canvas"), [g, w, h] = duk(c);
     g.clearRect(0, 0, w, h);
+    $("#vloop").hidden = !S.loop;
     const t = S.cur; if (!t || !t.ok || !t.peaks) return;
     const mp = S.full && S.full.peaks && S.full.peaks.length === t.peaks.length ? S.full.peaks : null;
     const pos = S.m ? S.m.v[MV.LAGE] / t.n : 0, n = t.peaks.length / 2, mid = h / 2, amp = (h / 2 - 10) * V.amp;
@@ -795,6 +796,7 @@
     // en smal översikt längst ner som visar var i låten vyn ligger
     if (V.zoom > 1) { g.fillStyle = line; g.fillRect(0, h - 3, w, 3); g.fillStyle = ink; g.fillRect(v0 * w, h - 3, Math.max(4, vb * w), 3); }
   }
+  function slappLoop() { if (!S.loop) return; S.loop = null; Bridge.send({ t: "loop", a: 0, b: 0 }); }
   (function vagMus() {
     const c = $("#vag canvas"); let x0 = null, drog = false;
     const andel = (cx) => { const r = c.getBoundingClientRect(), [v0, vb] = vagVy(); return klamp(v0 + ((cx - r.left) / r.width) * vb, 0, 1); };
@@ -809,9 +811,10 @@
       V.drar = false;
       if (x0 == null) return; x0 = null;
       if (drog && S.loop && S.loop[1] - S.loop[0] > S.cur.fs * 0.05) { Bridge.send({ t: "loop", a: S.loop[0], b: S.loop[1] }); Bridge.send({ t: "seek", pos: S.loop[0] }); }
-      else { if (drog) { S.loop = null; Bridge.send({ t: "loop", a: 0, b: 0 }); } Bridge.send({ t: "seek", pos: samp(e.clientX) }); }
+      else { const p = samp(e.clientX); if (drog || (S.loop && (p < S.loop[0] || p > S.loop[1]))) slappLoop(); Bridge.send({ t: "seek", pos: p }); }   // klick utanf\u00f6r slingan sl\u00e4pper den
     };
-    c.ondblclick = () => { S.loop = null; Bridge.send({ t: "loop", a: 0, b: 0 }); };
+    c.ondblclick = slappLoop;
+    $("#vloop").onclick = slappLoop;
     // hjulet zoomar kring pekaren; i sidled (styrplatta) flyttar det vyn
     c.addEventListener("wheel", (e) => {
       if (!S.cur || !S.cur.ok) return;
@@ -981,6 +984,7 @@
   function sattTema(t) { document.documentElement.dataset.tema = t; S.spar.tema = t; prickar($("#ver"), "MASTER " + S.version); }
   $("#tema").onclick = () => { sattTema(document.documentElement.dataset.tema === "mork" ? "ljus" : "mork"); spara(); };
   document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && S.loop) { slappLoop(); return; }
     if (e.target.closest("input, textarea")) return;
     if (e.code === "Space") { e.preventDefault(); spela(); }
     else if (e.key === "b" || e.key === "B") sattHor(S.refHor ? 0 : S.orig ? 0 : 1);

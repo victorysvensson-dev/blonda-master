@@ -7,6 +7,10 @@ Steg ett (den här versionen) är fristående: man lägger in egna ljudfiler. Po
 Steg två blir synken: inskickade låtar och demos listas i programmet, och mastern sparas som en egen version
 bredvid originalet (originalet skrivs aldrig över), för admin och editors.
 
+## 0.5.1
+
+- **Ta bort slingan enkelt:** knappen CLEAR LOOP syns på vågformen när en slinga finns. Esc, klick utanför slingan eller dubbelklick tar också bort den.
+
 ## 0.5.0
 
 - **Dra modulerna.** Kedjan har åtta fasta lägen. Dra en modul till vilket läge som helst, även med tomma lägen emellan; släpper du på ett upptaget läge byter de plats. Limitern står i läge 8 från början. Plus i varje tomt läge lägger en modul just där.

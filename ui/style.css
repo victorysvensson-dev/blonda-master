@@ -242,3 +242,5 @@ main > section { min-height: 0; min-width: 0; }
 @container (max-width: 96px) { .pl8 .nm { font-size: 9.5px; letter-spacing: .04em; } }
 @container (max-width: 74px) { .pl8 .nm { font-size: 9px; letter-spacing: 0; } .pl8 .vd { letter-spacing: .04em; } }
 @container (max-width: 56px) { .pl8 .nm { font-size: 8px; } .pl8 .vd { display: none; } }
+#utg.varn { background: var(--a); color: var(--a-ink); border-color: var(--a); }
+.gl { letter-spacing: .1em; overflow: visible; text-overflow: clip; }

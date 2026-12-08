@@ -7,6 +7,12 @@ Steg ett (den här versionen) är fristående: man lägger in egna ljudfiler. Po
 Steg två blir synken: inskickade låtar och demos listas i programmet, och mastern sparas som en egen version
 bredvid originalet (originalet skrivs aldrig över), för admin och editors.
 
+## 0.7.3
+
+- **Ljudet kommer tillbaka av sig självt.** När ljudkortet stängdes av (eller datorn sov) stängde JUCE utgången och öppnade den aldrig igen: play gjorde ingenting förrän appen startades om. Nu finns en vakt: försvinner utgången tas en annan i bruk, kommer den valda tillbaka tas den i bruk igen, och går enheten utan att leverera ljud startas den om. Samplingsfrekvensen rörs fortfarande aldrig.
+- **Det syns när ljud saknas:** knappen uppe till höger blir gul med NO AUDIO OUTPUT, play säger varför den inte startar, och byten av utgång meddelas.
+- Testas i varje Mac-bygge: ljudsystemet startas om mitt under körning och ljudet ska gå igen.
+
 ## 0.7.2
 
 - **Hela låtnamnet syns:** i listan (på flera rader vid behov) och överst i fönstret för den öppna låten. Listans bredd går att dra (sparas; dubbelklick återställer).

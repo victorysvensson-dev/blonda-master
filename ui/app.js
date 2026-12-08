@@ -1151,11 +1151,21 @@
   Bridge.on.kurva = (m) => { if (panel && m.id === kurvaNr) panel.kurva = m.v; };
   // ljudutg\u00e5ngen (bara i appen; p\u00e5 webben styr webbl\u00e4saren och systemet)
   Bridge.on.dev = (m) => {
-    S.dev = m; const b = $("#utg"); b.hidden = !(m.lista && m.lista.length);
-    b.textContent = "OUT  \u00b7  " + (m.nu || "NONE").toUpperCase();
-    b.title = "Audio output" + (m.fs ? "  \u00b7  " + (m.fs / 1000).toFixed(1) + " kHz" : "");
+    const forr = S.dev; S.dev = m;
+    const b = $("#utg"); b.hidden = false;
+    b.textContent = m.nu ? "OUT  \u00b7  " + m.nu.toUpperCase() : "NO AUDIO OUTPUT";
+    b.classList.toggle("varn", !m.nu);
+    b.title = m.nu ? "Audio output" + (m.fs ? "  \u00b7  " + (m.fs / 1000).toFixed(1) + " kHz" : "") : "No audio output is open. Turn on your audio interface, or click to choose another.";
+    // s\u00e4g till n\u00e4r utg\u00e5ngen byts eller f\u00f6rsvinner av sig sj\u00e4lv (ljudkortet st\u00e4ngdes av, datorn sov ...)
+    if (forr && forr.nu !== m.nu) toast(m.nu ? "Audio output: " + m.nu + (m.onskad && m.onskad !== m.nu ? "  \u00b7  " + m.onskad + " is not connected, it is used again when it comes back." : "") : "The audio output disappeared. Playback continues when it is back.", 7000);
   };
-  $("#utg").onclick = () => { if (!S.dev) return; oppnaMeny($("#utg"), [{ rubrik: "AUDIO OUTPUT" }].concat(S.dev.lista.map((n) => ({ t: n.toUpperCase(), s: n === S.dev.nu ? "IN USE" : "", f: () => Bridge.send({ t: "dev", namn: n }) })))); };
+  $("#utg").onclick = () => {
+    if (!S.dev) return;
+    const rader = [{ rubrik: "AUDIO OUTPUT" }].concat(S.dev.lista.map((n) => ({ t: n.toUpperCase(), s: n === S.dev.nu ? "IN USE" : n === S.dev.onskad ? "YOUR CHOICE" : "", f: () => Bridge.send({ t: "dev", namn: n }) })));
+    if (S.dev.onskad && !S.dev.lista.includes(S.dev.onskad)) rader.push({ t: S.dev.onskad.toUpperCase(), s: "YOUR CHOICE  \u00b7  NOT CONNECTED", f: () => {} });
+    if (!S.dev.lista.length) rader.push({ t: "NO OUTPUTS FOUND", s: "TURN ON YOUR AUDIO INTERFACE", f: () => {} });
+    oppnaMeny($("#utg"), rader);
+  };
   Bridge.on.fel = (m) => { S.exporterar = false; toast(m.fel || "Something went wrong."); ritaAllt(); };
 
   // fel i gränssnittet ska synas, inte försvinna tyst

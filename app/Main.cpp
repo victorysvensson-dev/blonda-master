@@ -13,6 +13,7 @@
  #define MASTER_VERSION "0.0.0"
 #endif
 
+static bool gTestLjud = false;   // --test-audio
 #if JUCE_MAC
 // app/mac_webbvy.mm
 void masterSlappInstallera(void (*fn)(void*, const char* const*, int), void* vem);
@@ -121,8 +122,10 @@ public:
         if (fel.isNotEmpty()) startFel = fel;
         enheter.addAudioCallback(this);
         const auto sparad = enhetsfil().existsAsFile() ? enhetsfil().loadFileAsString().trim() : juce::String();
-        if (sparad.isNotEmpty() && utgangar().contains(sparad)) valjUtgang(sparad, false);   // den utgång som valdes förra gången
+        onskadUt = sparad;   // den utgång som valdes förra gången; finns den inte nu tas den i bruk när den dyker upp
+        if (sparad.isNotEmpty() && utgangar().contains(sparad)) valjUtgang(sparad, false);
         enheter.addChangeListener(this);
+        if (gTestLjud) sjalvtestLjud();
        #if JUCE_MAC
         masterSlappInstallera(&Huvud::slapptPaWebbvyn, this);
        #endif
@@ -167,6 +170,7 @@ private:
     void audioDeviceStopped() override {}
     void audioDeviceIOCallbackWithContext(const float* const*, int, float* const* ut, int antalUt, int n, const juce::AudioIODeviceCallbackContext&) override {
         juce::ScopedNoDenormals ingaDenormaler;
+        blockRakna.fetch_add(1, std::memory_order_relaxed);   // vakten ser på den här att ljudet verkligen går
         for (int c = 0; c < antalUt; ++c) if (ut[c]) juce::FloatVectorOperations::clear(ut[c], n);
         const juce::SpinLock::ScopedTryLockType l(las);
         if (!l.isLocked() || antalUt < 1 || enhetFs <= 0) return;   // en låt byts just nu: tyst det här blocket
@@ -216,6 +220,7 @@ private:
         if (!redo) return;
         if (analysOm > 0 && !exporterar && !autoPagar && --analysOm == 0) analysera();   // medan en export eller AUTO pågår väntar analysen
         double v[bm::Motor::mAntal]; motor.matvarden(v);
+        vaktaLjudet(v[bm::Motor::mSpelar] > 0.5);
         juce::Array<juce::var> va, sp, go;
         for (double x : v) va.add(tal(x));
         motor.mat.spektrum();
@@ -256,24 +261,81 @@ private:
     void skickaUtgangar() {
         if (!redo) return;
         auto o = medd("dev"); juce::Array<juce::var> v; for (const auto& n : utgangar()) v.add(n);
-        o->setProperty("lista", v); o->setProperty("nu", utgangNu()); o->setProperty("fs", enheter.getCurrentAudioDevice() ? enheter.getCurrentAudioDevice()->getCurrentSampleRate() : 0.0);
+        o->setProperty("lista", v); o->setProperty("nu", utgangGar() ? utgangNu() : juce::String()); o->setProperty("onskad", onskadUt); o->setProperty("fs", enheter.getCurrentAudioDevice() ? enheter.getCurrentAudioDevice()->getCurrentSampleRate() : 0.0);
         skicka(o.get());
     }
-    // Byter utgång utan att ändra enhetens samplingsfrekvens: den nya enheten öppnas i den frekvens den redan går i.
-    void valjUtgang(const juce::String& namn, bool spara) {
+    // Öppnar en utgång utan att ändra enhetens samplingsfrekvens: den öppnas i den frekvens den redan går i.
+    juce::String oppnaUtgang(const juce::String& namn) {
         auto setup = enheter.getAudioDeviceSetup();
-        if (setup.outputDeviceName == namn && enheter.getCurrentAudioDevice() != nullptr) return;
         double fs = 0;
         if (auto* typ = enheter.getCurrentDeviceTypeObject()) { std::unique_ptr<juce::AudioIODevice> d(typ->createDevice(namn, {})); if (d) fs = d->getCurrentSampleRate(); }
-        const auto forra = setup;
         setup.outputDeviceName = namn; setup.inputDeviceName = {}; setup.useDefaultOutputChannels = true; setup.bufferSize = 0;
         setup.sampleRate = fs > 0 ? fs : 0.0;
-        auto f = enheter.setAudioDeviceSetup(setup, true);
+        return enheter.setAudioDeviceSetup(setup, true);
+    }
+    // Användaren väljer utgång (eller den sparade tas i bruk vid start)
+    void valjUtgang(const juce::String& namn, bool spara) {
+        const auto forra = enheter.getAudioDeviceSetup();
+        if (forra.outputDeviceName == namn && utgangGar()) { if (spara) onskadUt = namn; return; }
+        const auto f = oppnaUtgang(namn);
         if (f.isNotEmpty()) { enheter.setAudioDeviceSetup(forra, true); fel("Could not open " + namn + ": " + f); }
-        else if (spara) { enhetsfil().getParentDirectory().createDirectory(); enhetsfil().replaceWithText(namn); }
+        else if (spara) { onskadUt = namn; enhetsfil().getParentDirectory().createDirectory(); enhetsfil().replaceWithText(namn); }
         skickaUtgangar();
     }
-    void changeListenerCallback(juce::ChangeBroadcaster*) override { skickaUtgangar(); }   // en enhet kopplades in eller ur
+    // Självtest (körs i Mac-bygget, där ljudsystemet startas om mitt i): ljudet ska gå, och gå igen efter avbrottet.
+    void sjalvtestLjud() {
+        juce::Component::SafePointer<Huvud> h(this);
+        auto klart = [](int kod) { fflush(stdout); juce::JUCEApplication::getInstance()->setApplicationReturnValue(kod); juce::JUCEApplication::quit(); };
+        juce::Timer::callAfterDelay(4000, [h, klart] {
+            if (h == nullptr) return;
+            if (!h->utgangGar()) { printf("SKIP  ingen ljudutgang finns att testa med\n"); klart(0); return; }
+            h->testBlock = h->blockRakna.load(); printf("LJUD  utgang: %s\n", h->utgangNu().toRawUTF8()); fflush(stdout);
+        });
+        juce::Timer::callAfterDelay(4700, [h, klart] {
+            if (h == nullptr) return;
+            if (h->blockRakna.load() == h->testBlock) { printf("FEL   inga ljudblock fran borjan\n"); klart(1); return; }
+            printf("REDO\n"); fflush(stdout);
+        });
+        juce::Timer::callAfterDelay(30000, [h] { if (h != nullptr) h->testBlock = h->blockRakna.load(); });
+        juce::Timer::callAfterDelay(30700, [h, klart] {
+            if (h == nullptr) return;
+            const bool gar = h->utgangGar(), block = h->blockRakna.load() != h->testBlock;
+            printf(gar && block ? "OK    ljudet gar efter avbrottet (utgang: %s)\n" : "FEL   ljudet gar inte efter avbrottet (utgang: %s)\n", h->utgangNu().toRawUTF8());
+            klart(gar && block ? 0 : 1);
+        });
+    }
+    // ---- vakten: ljudet ska gå, även efter att ljudkortet stängts av och slagits på, eller datorn sovit.
+    // JUCE stänger enheten när den försvinner och öppnar den inte igen när den kommer tillbaka; det gör vi här.
+    bool utgangGar() { auto* d = enheter.getCurrentAudioDevice(); return d != nullptr && d->isOpen() && d->isPlaying(); }
+    bool utgangRatt() { return utgangGar() && (onskadUt.isEmpty() || utgangNu() == onskadUt); }
+    // omstart = enheten säger att den går men inget ljud kommer: stäng och öppna
+    void sakraUtgang(bool omstart) {
+        if (sakrar) return;
+        const juce::ScopedValueSetter<bool> vakt(sakrar, true);
+        if (!omstart && utgangRatt()) return;
+        const auto finns = utgangar();
+        juce::String mal;
+        if (onskadUt.isNotEmpty() && finns.contains(onskadUt)) mal = onskadUt;        // den valda finns (igen): ta den
+        else if (utgangGar() && !omstart) { skickaUtgangar(); return; }                // den valda saknas, men en annan går: behåll den
+        else if (auto* typ = enheter.getCurrentDeviceTypeObject()) { const int i = typ->getDefaultDeviceIndex(false); if (i >= 0 && i < finns.size()) mal = finns[i]; else if (!finns.isEmpty()) mal = finns[0]; }
+        if (mal.isNotEmpty()) {
+            if (omstart) enheter.closeAudioDevice();
+            oppnaUtgang(mal);
+        }
+        skickaUtgangar();
+    }
+    void changeListenerCallback(juce::ChangeBroadcaster*) override { sakraUtgang(false); skickaUtgangar(); }   // en enhet kopplades in eller ur, eller startades om
+    // körs 30 gånger i sekunden från timern
+    void vaktaLjudet(bool spelar) {
+        const int b = blockRakna.load(std::memory_order_relaxed);
+        const bool rorSig = b != senastBlock; senastBlock = b;
+        if (++vaktTick >= 60) { vaktTick = 0; if (!utgangRatt()) sakraUtgang(false); }   // varannan sekund: saknas utgången, försök igen
+        if (!utgangGar() || rorSig) { stilla = 0; if (rorSig) omstarter = 0; return; }
+        if (++stilla < 45) return;                                                       // 1,5 s utan ett enda ljudblock fast enheten "går"
+        stilla = 0;
+        if (omstarter < 3) { ++omstarter; sakraUtgang(true); return; }
+        if (spelar) { motor.spela(false); fel("The audio output stopped responding. Check the audio interface, or choose another under OUT."); }
+    }
 
     static juce::File sparfil() {
         return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
@@ -306,9 +368,9 @@ private:
                 std::sort(ordning.begin(), ordning.end());
                 juce::Array<juce::var> lista;
                 for (const auto& par : ordning) {
-                    const auto& f = filer[par.second];
+                    const auto& fil = filer[par.second];
                     juce::DynamicObject::Ptr lo = new juce::DynamicObject();
-                    lo->setProperty("id", juce::String(par.second)); lo->setProperty("name", f.getFileName()); lo->setProperty("size", (double)f.getSize());
+                    lo->setProperty("id", juce::String(par.second)); lo->setProperty("name", fil.getFileName()); lo->setProperty("size", (double)fil.getSize());
                     lista.add(lo.get());
                 }
                 auto lo = medd("tracks"); lo->setProperty("list", lista); skicka(lo.get());
@@ -337,7 +399,11 @@ private:
             analysOm = 9;
         } else if (t == "p") { motor.sattParam((int)m["s"], (int)m["i"], (double)m["v"]); analysOm = 9; }
         else if (t == "on") { motor.sattPa((int)m["s"], (bool)m["on"]); analysOm = 9; }
-        else if (t == "play") motor.spela((bool)m["on"]);
+        else if (t == "play") {
+            const bool on = (bool)m["on"];
+            if (on) { sakraUtgang(false); if (!utgangGar()) { fel("No audio output is available. Turn on your audio interface, or choose another under OUT."); return; } }
+            motor.spela(on);
+        }
         else if (t == "seek") motor.sok((long long)(double)m["pos"]);
         else if (t == "loop") motor.sattSlinga((long long)(double)m["a"], (long long)(double)m["b"]);
         else if (t == "ab") { motor.lyssnaOriginal((bool)m["orig"]); motor.lyssnaReferens((bool)m["ref"]); }
@@ -771,6 +837,11 @@ private:
     static constexpr int kUt = 4096, kIn = 4 * kUt + 64, kToppar = 6000;
     juce::WebBrowserComponent web;
     juce::AudioDeviceManager enheter;
+    juce::String onskadUt;                    // utgången användaren valt (tom = systemets)
+    std::atomic<int> blockRakna {0};          // ökas av ljudtråden för varje block
+    int senastBlock = 0, stilla = 0, vaktTick = 0, omstarter = 0;
+    bool sakrar = false;
+    int testBlock = 0;
     juce::AudioFormatManager format;
     bm::Motor motor;
     juce::SpinLock las;
@@ -808,6 +879,7 @@ public:
        #if JUCE_MAC
         if (rad.contains("--test-drop")) { setApplicationReturnValue(masterSlappSjalvtest()); quit(); return; }
        #endif
+        gTestLjud = rad.contains("--test-audio");
         fonster = std::make_unique<Fonster>(); oppna(rad);
     }
     void anotherInstanceStarted(const juce::String& rad) override { oppna(rad); }

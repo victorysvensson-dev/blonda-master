@@ -97,6 +97,16 @@ jobs:
           wait $PID; KOD=$?
           cat ljud.txt
           exit $KOD
+      - name: Kontroll av testet - utan vakten (ska visa FEL om testet fångar felet)
+        continue-on-error: true
+        run: |
+          APP="build/BlondaMaster_artefacts/Release/BLONDA MASTER.app/Contents/MacOS/BLONDA MASTER"
+          "$APP" --test-audio --no-watchdog > ljud2.txt 2>&1 &
+          PID=$!
+          sleep 12
+          if grep -q "^REDO" ljud2.txt; then sudo killall coreaudiod; fi
+          wait $PID || true
+          echo "UTAN VAKT:"; cat ljud2.txt
       - name: Starta appen och ta en skärmdump
         continue-on-error: true
         run: |

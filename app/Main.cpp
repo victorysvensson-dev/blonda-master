@@ -14,6 +14,7 @@
 #endif
 
 static bool gTestLjud = false;   // --test-audio
+static bool gIngenVakt = false;  // --no-watchdog: bara för att visa att självtestet faller utan vakten
 #if JUCE_MAC
 // app/mac_webbvy.mm
 void masterSlappInstallera(void (*fn)(void*, const char* const*, int), void* vem);
@@ -310,7 +311,7 @@ private:
     bool utgangRatt() { return utgangGar() && (onskadUt.isEmpty() || utgangNu() == onskadUt); }
     // omstart = enheten säger att den går men inget ljud kommer: stäng och öppna
     void sakraUtgang(bool omstart) {
-        if (sakrar) return;
+        if (sakrar || gIngenVakt) return;
         const juce::ScopedValueSetter<bool> vakt(sakrar, true);
         if (!omstart && utgangRatt()) return;
         const auto finns = utgangar();
@@ -880,6 +881,7 @@ public:
         if (rad.contains("--test-drop")) { setApplicationReturnValue(masterSlappSjalvtest()); quit(); return; }
        #endif
         gTestLjud = rad.contains("--test-audio");
+        gIngenVakt = rad.contains("--no-watchdog");
         fonster = std::make_unique<Fonster>(); oppna(rad);
     }
     void anotherInstanceStarted(const juce::String& rad) override { oppna(rad); }

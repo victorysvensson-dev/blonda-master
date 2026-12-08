@@ -166,7 +166,7 @@
       if (r.n.textContent !== t.name) { r.n.textContent = t.name; b.title = t.name; }
       let info = orord(t.nyckel) ? "NOT OPEN" : "NOT OPEN  \u00b7  YOUR OWN CHAIN IS KEPT";
       const bt = t.batch;
-      if (bt && bt.state === "run") info = "MASTERING " + Math.round(bt.p * 100) + " %";
+      if (bt && bt.state === "run") info = (S.torr ? "ANALYZING " : "MASTERING ") + Math.round(bt.p * 100) + " %";
       else if (bt && bt.state === "vantar") info = "WAITING";
       else if (bt && bt.state === "done") info = (bt.torr ? "AUTO  \u00b7  " : "DONE  \u00b7  ") + lu(bt.lufsIn) + " \u2192 " + lu(bt.lufs, "LUFS") + "  \u00b7  " + lu(bt.tp, "dBTP");
       else if (bt && bt.state === "fel") info = "FAILED: " + String(bt.fel || "").toUpperCase();

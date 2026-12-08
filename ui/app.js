@@ -143,11 +143,27 @@
   }
 
   // ---------------------------------------------------------------------------------------- låtlistan
+  // Listan byggs inte om n\u00e4r n\u00e5got \u00e4ndras: raderna finns kvar och bara texten byts. (N\u00e4r hela listan revs och byggdes om
+  // f\u00f6r varje procent av en analys f\u00f6rsvann knappen mitt i ett klick, och det gick inte att byta l\u00e5t.)
+  const listRader = new Map();   // l\u00e5tens id -> { b, n, i }
   function ritaLista() {
-    const l = $("#lista"); l.textContent = "";
-    S.tracks.forEach((t) => {
-      const b = el("button", "lat" + (t === S.cur ? " on" : "") + (t.err ? " fel" : ""));
-      b.appendChild(el("div", "n", t.name)); b.title = t.name;
+    const l = $("#lista");
+    const kvar = new Set(S.tracks.map((t) => t.id));
+    listRader.forEach((r, id) => { if (!kvar.has(id)) { r.b.remove(); listRader.delete(id); } });
+    S.tracks.forEach((t, nr) => {
+      let r = listRader.get(t.id);
+      if (!r) {
+        const b = el("button", "lat"), n = el("div", "n"), i = el("div", "i");
+        const x = el("span", "x"); x.innerHTML = '<svg class="ic s" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+        b.appendChild(n); b.appendChild(i); b.appendChild(x);
+        r = { b, n, i, t }; listRader.set(t.id, r);
+        x.onclick = (e) => { e.stopPropagation(); taBort(r.t); };
+        b.onclick = () => valj(r.t);
+      }
+      r.t = t;
+      const b = r.b, klass = "lat" + (t === S.cur ? " on" : "") + (t.err ? " fel" : "");
+      if (b.className !== klass) b.className = klass;
+      if (r.n.textContent !== t.name) { r.n.textContent = t.name; b.title = t.name; }
       let info = orord(t.nyckel) ? "NOT OPEN" : "NOT OPEN  \u00b7  YOUR OWN CHAIN IS KEPT";
       const bt = t.batch;
       if (bt && bt.state === "run") info = "MASTERING " + Math.round(bt.p * 100) + " %";
@@ -158,12 +174,8 @@
       else if (t.laddar) info = "READING \u2026";
       else if (t.fs) info = tidTxt(t.n / t.fs) + " \u00b7 " + (t.fs / 1000).toFixed(t.fs % 1000 ? 1 : 0) + " KHZ" + (t.bits ? " \u00b7 " + t.bits + (t.flyt ? " FLOAT" : " BIT") : "") + (t.orig ? " \u00b7 " + lu(t.orig.lufs) + " LUFS" : "");
       if (S.ref && S.ref.id === t.id && !(bt && bt.state !== "done")) info = (S.ref.state === "done" ? "REFERENCE" : S.ref.state === "fel" ? "REFERENCE FAILED" : "REFERENCE \u2026") + "  \u00b7  " + info;
-      b.appendChild(el("div", "i", info));
-      const x = el("span", "x"); x.innerHTML = '<svg class="ic s" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>';
-      x.onclick = (e) => { e.stopPropagation(); taBort(t); };
-      b.appendChild(x);
-      b.onclick = () => valj(t);
-      l.appendChild(b);
+      if (r.i.textContent !== info) r.i.textContent = info;
+      if (l.children[nr] !== b) l.insertBefore(b, l.children[nr] || null);
     });
   }
   function valj(t) {

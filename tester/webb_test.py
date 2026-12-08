@@ -329,6 +329,15 @@ with sync_playwright() as p:
     hela = pg.evaluate("[...document.querySelectorAll('#kedja .pl8.full .nm')].every(n => n.scrollWidth <= n.clientWidth + 1)")
     krav(hela, "modulnamnen i kedjan syns hela även när rutorna är smala")
     pg.wait_for_timeout(1500); pg.screenshot(path=f"{UT}/24_langa_namn.png")
+    # medan en analys pågår ska man kunna byta låt: raderna i listan får inte bytas ut under musen
+    rad1 = pg.locator("#lista .lat >> nth=0").element_handle(); rad2 = pg.locator("#lista .lat >> nth=1")
+    forst = pg.evaluate("__master.S.tracks[1].id"); pg.click("#lista .lat >> nth=0"); pg.wait_for_timeout(600)
+    pg.click("#batch"); pg.wait_for_timeout(150); pg.click("#meny button:has-text('SPOTIFY') >> nth=0")
+    bb = rad2.bounding_box(); pg.mouse.move(bb["x"] + 60, bb["y"] + 12); pg.mouse.down(); pg.wait_for_timeout(700)   # ett långsamt klick, mitt i analysen
+    pagick = pg.evaluate("__master.S.batchPagar"); pg.mouse.up(); pg.wait_for_timeout(300)
+    bytt = pg.evaluate("__master.S.cur.id") == forst
+    pg.wait_for_function("!__master.S.batchPagar", timeout=120000)
+    krav(pagick and bytt and rad1.evaluate("n => n.isConnected"), "man kan byta låt medan analysen pågår (raderna i listan byts inte ut)")
     krav(not logs, "inga fel eller varningar i konsolen" + ("" if not logs else ": " + " | ".join(logs[:6])))
     b.close()
 

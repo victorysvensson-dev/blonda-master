@@ -293,7 +293,9 @@ jobs:
           T 120 xcrun simctl io $UDID screenshot shots/ipad2.png || true
           T 60 xcrun simctl terminate $UDID se.blonda.master || true
           sleep 3
+          (for n in 1 2 3 4 5 6 7 8; do sleep 6; xcrun simctl io $UDID screenshot shots/t$n.png > /dev/null 2>&1 || true; done) &
           T 180 xcrun simctl launch --console-pty $UDID se.blonda.master --test-ui 2>&1 | tee ui.txt || true
+          wait
           T 120 xcrun simctl shutdown $UDID || true
           grep -a "^OK " ui.txt
       - name: Skärmdump till grenen ci-bilder-ios

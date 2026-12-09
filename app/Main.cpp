@@ -14,6 +14,7 @@
 #endif
 
 static bool gTestLjud = false;   // --test-audio
+static bool gUiOk = false;       // gränssnittet har hört av sig
 static bool gTestUi = false;     // --test-ui: avslutar med 0 när gränssnittet har startat (används för att prova sandlådan)
 static bool gIngenVakt = false;  // --no-watchdog: bara för att visa att självtestet faller utan vakten
 #if JUCE_IOS
@@ -384,7 +385,14 @@ private:
             skicka(o.get());
             if (startFel.isNotEmpty()) fel("The audio output could not be opened: " + startFel);
             skickaUtgangar();
-            if (gTestUi) { printf("OK    granssnittet startade (utgang: %s)\n", utgangNu().toRawUTF8()); fflush(stdout); juce::JUCEApplication::getInstance()->setApplicationReturnValue(0); juce::JUCEApplication::quit(); }
+            if (gTestUi) {
+                gUiOk = true;
+                printf("OK    granssnittet startade (utgang: %s) %s | komponent %dx%d, fonster %s\n", utgangNu().toRawUTF8(), m["lay"].toString().toRawUTF8(), getWidth(), getHeight(),
+                       getTopLevelComponent() ? getTopLevelComponent()->getBounds().toString().toRawUTF8() : "-");
+                fflush(stdout);
+                // stanna kvar en stund så att bygget hinner ta en bild av det som faktiskt syns
+                juce::Timer::callAfterDelay(20000, [] { juce::JUCEApplication::getInstance()->setApplicationReturnValue(0); juce::JUCEApplication::quit(); });
+            }
             // sidan laddades om (t.ex. Reload i webbvyns meny): den har glömt låtarna, så listan skickas igen.
             // Gränssnittet väljer då den första och läser in den på nytt; kedjorna finns sparade per låt.
             if (!filer.empty()) {
@@ -927,7 +935,7 @@ public:
        #endif
         gTestLjud = rad.contains("--test-audio");
         gTestUi = rad.contains("--test-ui");
-        if (gTestUi) juce::Timer::callAfterDelay(25000, [] { printf("FEL   granssnittet startade inte inom 25 s\n"); fflush(stdout); juce::JUCEApplication::getInstance()->setApplicationReturnValue(1); juce::JUCEApplication::quit(); });
+        if (gTestUi) juce::Timer::callAfterDelay(60000, [] { if (gUiOk) return; printf("FEL   granssnittet startade inte inom 60 s\n"); fflush(stdout); juce::JUCEApplication::getInstance()->setApplicationReturnValue(1); juce::JUCEApplication::quit(); });
         gIngenVakt = rad.contains("--no-watchdog");
         fonster = std::make_unique<Fonster>(); oppna(rad);
     }

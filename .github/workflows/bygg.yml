@@ -162,7 +162,7 @@ jobs:
   testflight:
     needs: [linux, mac]
     if: github.ref == 'refs/heads/main'
-    runs-on: macos-26
+    runs-on: macos-15   # macos-26-maskinerna har långa köer; macos-15 har också Xcode 26 (kontrolleras nedan)
     timeout-minutes: 60
     env: { K: "${{ secrets.ASC_KEY_ID }}", I: "${{ secrets.ASC_ISSUER_ID }}", P: "${{ secrets.ASC_KEY_P8 }}", PAKET: se.blonda.master, TEAM: 369Y338GQN }
     steps:
@@ -171,6 +171,7 @@ jobs:
         run: |
           X=$(ls -d /Applications/Xcode_*.app | grep -v -i beta | sort -V | tail -1); echo "Xcode: $X"; sudo xcode-select -s "$X/Contents/Developer"
           xcodebuild -version
+          V=$(xcodebuild -version | sed -n 's/^Xcode \([0-9]*\).*/\1/p'); [ "$V" -ge 26 ] || { echo "::error::App Store Connect kräver Xcode 26 eller senare, den här maskinen har $V"; exit 1; }
       - name: Nyckeln och appen i App Store Connect
         id: nyckel
         run: |

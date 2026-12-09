@@ -246,3 +246,6 @@ main > section { min-height: 0; min-width: 0; }
 @container (max-width: 56px) { .pl8 .nm { font-size: 8px; } .pl8 .vd { display: none; } }
 #utg.varn { background: var(--a); color: var(--a-ink); border-color: var(--a); }
 .gl { letter-spacing: .1em; overflow: visible; text-overflow: clip; }
+.baraios { display: none; }
+:root[data-ios] .baraios { display: inline; }
+:root[data-ios] .ejios { display: none; }

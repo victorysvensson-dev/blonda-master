@@ -7,6 +7,11 @@ Steg ett (den här versionen) är fristående: man lägger in egna ljudfiler. Po
 Steg två blir synken: inskickade låtar och demos listas i programmet, och mastern sparas som en egen version
 bredvid originalet (originalet skrivs aldrig över), för admin och editors.
 
+## 0.8.0
+
+- **iPad-app.** Samma app och samma ljudkärna, byggd för iPad: låtar hämtas med + (Filer), export görs först och sparas sedan via Filer, BATCH skriver till en vald mapp. Ljudet fortsätter i bakgrunden. Laddas upp till TestFlight av bygget, efter Mac-versionen.
+- Bygget startar iPad-appen i simulatorn och kontrollerar att gränssnittet kommer upp.
+
 ## 0.7.5
 
 - **TestFlight (Mac):** bygget laddar upp appen till TestFlight av sig självt när App Store Connect-nyckeln finns i repots secrets och appen finns i App Store Connect (se `.github/workflows/bygg.yml`, jobbet testflight). TestFlight-bygget kör i Apples sandlåda; det vanliga bygget (installera-mac.sh) är som förut. De två har var sina inställningar.

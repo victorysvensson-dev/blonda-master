@@ -1164,7 +1164,8 @@
   // ljudutg\u00e5ngen (bara i appen; p\u00e5 webben styr webbl\u00e4saren och systemet)
   Bridge.on.dev = (m) => {
     const forr = S.dev; S.dev = m;
-    const b = $("#utg"); b.hidden = false;
+    const b = $("#utg"); b.hidden = !!(m.ios && m.nu);   // iPad har en enda utg\u00e5ng: knappen visas bara om ljudet saknas
+    if (m.ios) { document.documentElement.dataset.ios = "1"; $("#tips").textContent = "TAP + TO ADD WAV OR AIFF FILES"; }
     b.textContent = m.nu ? "OUT  \u00b7  " + m.nu.toUpperCase() : "NO AUDIO OUTPUT";
     b.classList.toggle("varn", !m.nu);
     b.title = m.nu ? "Audio output" + (m.fs ? "  \u00b7  " + (m.fs / 1000).toFixed(1) + " kHz" : "") : "No audio output is open. Turn on your audio interface, or click to choose another.";

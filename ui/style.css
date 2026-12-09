@@ -14,13 +14,15 @@
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; -webkit-user-select: none; user-select: none; }
 html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); }
+html { touch-action: manipulation; -webkit-touch-callout: none; -webkit-text-size-adjust: 100%; }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
 svg { display: block; }
 canvas { display: block; }
 .ic { width: 20px; height: 20px; stroke: currentColor; fill: none; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
 .ic.s { width: 13px; height: 13px; }
 
-#app { position: fixed; inset: 0; display: grid; grid-template-rows: 52px minmax(0, 1fr); font-size: 10.5px; letter-spacing: var(--track); }
+/* iPad: håll undan för rundade hörn, kamera och hemlinje (0 på Mac och webb) */
+#app { position: fixed; inset: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px); display: grid; grid-template-rows: 52px minmax(0, 1fr); font-size: 10.5px; letter-spacing: var(--track); }
 
 /* ---------------------------------------------------------------- huvud */
 header { display: flex; align-items: center; gap: 22px; padding: 0 20px; border-bottom: 1px solid var(--line); }

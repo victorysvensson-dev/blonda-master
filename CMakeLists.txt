@@ -6,9 +6,16 @@ cmake_minimum_required(VERSION 3.22)
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" MASTER_VERSION)
 string(STRIP "${MASTER_VERSION}" MASTER_VERSION)
 
-if(APPLE)
+# iPad:  cmake -B build-ios -G Xcode -DCMAKE_SYSTEM_NAME=iOS
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    set(CMAKE_OSX_DEPLOYMENT_TARGET "15.0" CACHE STRING "")
+    set(MASTER_IKON "${CMAKE_CURRENT_SOURCE_DIR}/resurser/ikon_ios.png")   # App Store tar inte emot genomskinliga ikoner för iOS
+elseif(APPLE)
     set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "")
     set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "")
+    set(MASTER_IKON "${CMAKE_CURRENT_SOURCE_DIR}/resurser/ikon.png")
+else()
+    set(MASTER_IKON "${CMAKE_CURRENT_SOURCE_DIR}/resurser/ikon.png")
 endif()
 
 project(BLONDA_MASTER VERSION ${MASTER_VERSION} LANGUAGES C CXX)
@@ -34,14 +41,36 @@ juce_add_gui_app(BlondaMaster
     BUILD_VERSION "${MASTER_BUILD}"
     # det här kräver App Store Connect av en Mac-app (stör inte det vanliga bygget)
     PLIST_TO_MERGE "<plist version=\"1.0\"><dict><key>LSApplicationCategoryType</key><string>public.app-category.music</string><key>ITSAppUsesNonExemptEncryption</key><false/></dict></plist>"
-    ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/resurser/ikon.png"
+    ICON_BIG "${MASTER_IKON}"
     NEEDS_WEB_BROWSER TRUE
+    # iPad (påverkar inte Mac-bygget): ljudet fortsätter i bakgrunden, alla riktningar, exporterade filer syns i Filer
+    BACKGROUND_AUDIO_ENABLED TRUE
+    STATUS_BAR_HIDDEN TRUE
+    REQUIRES_FULL_SCREEN FALSE
+    IPAD_SCREEN_ORIENTATIONS UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
+    IPHONE_SCREEN_ORIENTATIONS UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
+    TARGETED_DEVICE_FAMILY "2"
+    FILE_SHARING_ENABLED TRUE
+    DOCUMENT_BROWSER_ENABLED TRUE
     DEVELOPMENT_TEAM_ID "${MASTER_TEAM}")
 
 target_sources(BlondaMaster PRIVATE app/Main.cpp)
-if(APPLE)
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    enable_language(OBJCXX)
+    target_sources(BlondaMaster PRIVATE app/ios_webbvy.mm)
+elseif(APPLE)
     enable_language(OBJCXX)
     target_sources(BlondaMaster PRIVATE app/mac_webbvy.mm)
+endif()
+
+# TestFlight för iPad från bygget (.github/workflows/bygg.yml): App Store-signering med körningens profil
+set(MASTER_PROFIL "" CACHE STRING "App Store-profil för iOS-appen (bygget)")
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS" AND NOT MASTER_PROFIL STREQUAL "")
+    set_target_properties(BlondaMaster PROPERTIES
+        XCODE_ATTRIBUTE_CODE_SIGN_STYLE Manual
+        XCODE_ATTRIBUTE_DEVELOPMENT_TEAM "${MASTER_TEAM}"
+        XCODE_ATTRIBUTE_CODE_SIGN_IDENTITY "Apple Distribution"
+        XCODE_ATTRIBUTE_PROVISIONING_PROFILE_SPECIFIER "${MASTER_PROFIL}")
 endif()
 
 juce_add_binary_data(MasterUi SOURCES ui/index.html ui/style.css ui/app.js ui/bridge.js ui/fonts/blonda-mono.woff2)
@@ -64,3 +93,5 @@ target_link_libraries(BlondaMaster
 if(NOT MSVC)
     set_source_files_properties(app/Main.cpp PROPERTIES COMPILE_OPTIONS "-O3")
 endif()
+# Arkiv för App Store/TestFlight (Xcode): bara appen ska in, inte det statiska biblioteket med gränssnittet
+set_target_properties(MasterUi PROPERTIES XCODE_ATTRIBUTE_SKIP_INSTALL YES)

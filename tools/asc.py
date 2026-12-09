@@ -4,6 +4,7 @@ certifikat (ett för appen, ett för installationspaketet) och en Mac App Store-
 
   python3 tools/asc.py app <paket-id>            skriver appens id i App Store Connect (slutkod 3 om appen inte finns där)
   python3 tools/asc.py setup <mapp> <paket-id>   paket-id (skapas om det saknas), två certifikat och en profil för körningen
+  python3 tools/asc.py setup <mapp> <paket-id> ios   iPad: ett certifikat och en iOS App Store-profil (app.mobileprovision)
   python3 tools/asc.py cleanup <mapp>            tar bort körningens profil och återkallar certifikaten
 """
 import base64
@@ -77,6 +78,7 @@ if cmd == "app":
 
 elif cmd == "setup":
     ut, app = sys.argv[2], sys.argv[3]
+    ios = len(sys.argv) > 4 and sys.argv[4] == "ios"
     os.makedirs(ut, exist_ok=True)
     ids = {"cert": [], "profiler": []}
 
@@ -84,17 +86,17 @@ elif cmd == "setup":
         json.dump(ids, open(os.path.join(ut, "ids.json"), "w"))
 
     bid = paket_id(app, skapa=True)
-    for namn, typ in (("app", "DISTRIBUTION"), ("pkg", "MAC_INSTALLER_DISTRIBUTION")):
+    for namn, typ in ((("app", "DISTRIBUTION"),) if ios else (("app", "DISTRIBUTION"), ("pkg", "MAC_INSTALLER_DISTRIBUTION"))):
         ids["cert"].append(certifikat(ut, namn, typ))
         spara()
-    pnamn = "MASTER CI %d" % int(time.time())
-    s, j = api("POST", "/v1/profiles", {"data": {"type": "profiles", "attributes": {"name": pnamn, "profileType": "MAC_APP_STORE"},
+    pnamn = "MASTER CI %s%d" % ("iOS " if ios else "", int(time.time()))
+    s, j = api("POST", "/v1/profiles", {"data": {"type": "profiles", "attributes": {"name": pnamn, "profileType": "IOS_APP_STORE" if ios else "MAC_APP_STORE"},
                "relationships": {"bundleId": {"data": {"type": "bundleIds", "id": bid}},
                                  "certificates": {"data": [{"type": "certificates", "id": ids["cert"][0]}]}}}})
     if s >= 300:
         sys.exit("profil: %s %s" % (s, j.get("errors")))
-    open(f"{ut}/app.provisionprofile", "wb").write(base64.b64decode(j["data"]["attributes"]["profileContent"]))
-    ids["profiler"].append({"id": j["data"]["id"], "namn": pnamn})
+    open(f"{ut}/app.mobileprovision" if ios else f"{ut}/app.provisionprofile", "wb").write(base64.b64decode(j["data"]["attributes"]["profileContent"]))
+    ids["profiler"].append({"id": j["data"]["id"], "namn": pnamn, "uuid": j["data"]["attributes"]["uuid"]})
     spara()
     print("certifikat", ", ".join(ids["cert"]), "profil", pnamn)
 

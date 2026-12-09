@@ -16,6 +16,9 @@
 static bool gTestLjud = false;   // --test-audio
 static bool gTestUi = false;     // --test-ui: avslutar med 0 när gränssnittet har startat (används för att prova sandlådan)
 static bool gIngenVakt = false;  // --no-watchdog: bara för att visa att självtestet faller utan vakten
+#if JUCE_IOS
+bool masterJusteraWebbvy(void* nativeView);   // app/ios_webbvy.mm
+#endif
 #if JUCE_MAC
 // app/mac_webbvy.mm
 void masterSlappInstallera(void (*fn)(void*, const char* const*, int), void* vem);
@@ -228,6 +231,9 @@ private:
     void fel(const juce::String& text) { auto o = medd("fel"); o->setProperty("fel", text); skicka(o.get()); }
 
     void timerCallback() override {
+       #if JUCE_IOS
+        if (!slappAnmald && ++webbvyRakna >= 10) { webbvyRakna = 0; if (auto* p = getPeer()) slappAnmald = masterJusteraWebbvy(p->getNativeHandle()); }
+       #endif
        #if JUCE_MAC
         if (!slappAnmald && ++webbvyRakna >= 30) { webbvyRakna = 0; if (auto* p = getPeer()) slappAnmald = masterSlappAnmal(p->getNativeHandle()); }
        #endif
@@ -275,6 +281,9 @@ private:
     void skickaUtgangar() {
         if (!redo) return;
         auto o = medd("dev"); juce::Array<juce::var> v; for (const auto& n : utgangar()) v.add(n);
+       #if JUCE_IOS
+        o->setProperty("ios", true);
+       #endif
         o->setProperty("lista", v); o->setProperty("nu", utgangGar() ? utgangNu() : juce::String()); o->setProperty("onskad", onskadUt); o->setProperty("fs", enheter.getCurrentAudioDevice() ? enheter.getCurrentAudioDevice()->getCurrentSampleRate() : 0.0);
         skicka(o.get());
     }
@@ -282,7 +291,9 @@ private:
     juce::String oppnaUtgang(const juce::String& namn) {
         auto setup = enheter.getAudioDeviceSetup();
         double fs = 0;
+       #if ! JUCE_IOS   // på iOS finns en enda utgång och systemet bestämmer frekvensen: inget att fråga om
         if (auto* typ = enheter.getCurrentDeviceTypeObject()) { std::unique_ptr<juce::AudioIODevice> d(typ->createDevice(namn, {})); if (d) fs = d->getCurrentSampleRate(); }
+       #endif
         setup.outputDeviceName = namn; setup.inputDeviceName = {}; setup.useDefaultOutputChannels = true; setup.bufferSize = 0;
         setup.sampleRate = fs > 0 ? fs : 0.0;
         return enheter.setAudioDeviceSetup(setup, true);
@@ -585,35 +596,55 @@ private:
         if (!lat) { exportFel("No track is loaded."); return; }
         const auto it = filer.find(lat->id.toStdString());
         const juce::File kalla = it != filer.end() ? it->second : juce::File();
+       #if JUCE_IOS
+        // iPad: först görs filen (i appens temp-mapp), sedan väljer man i Filer var den ska sparas.
+        const auto mapp = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("export");
+        mapp.deleteRecursively(); mapp.createDirectory();
+        exporteraTill(mapp.getChildFile(kalla.getFileNameWithoutExtension() + "_MASTER.wav"), bits, true);
+       #else
         const auto forslag = kalla.getParentDirectory().getChildFile(kalla.getFileNameWithoutExtension() + "_MASTER.wav");
         valjare = std::make_unique<juce::FileChooser>("Export the master", forslag, "*.wav");
         valjare->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting,
                              [this, bits](const juce::FileChooser& fc) {
             const auto mal = fc.getResult();
             if (mal == juce::File() || !lat) { auto o = medd("exp"); o->setProperty("state", "avbrutet"); skicka(o.get()); return; }
-            analysOm = 0; exporterar = true;
-            const int min = ++omgang;
-            auto l = lat;
-            auto off = std::make_shared<bm::Offline>();
-            off->m.forbered(l->fs); off->m.kopieraInstallningar(motor);
-            juce::Component::SafePointer<Huvud> jag(this);
-            pool.addJob([this, jag, l, off, min, bits, mal] {
-                juce::AudioBuffer<float> ut(2, l->buf.getNumSamples());
-                juce::String felText;
-                if (!korAllt(*off, *l, &ut, min, "exp")) felText = "Interrupted.";
-                else {
-                    felText = skrivWav(mal, ut, l->fs, bits);
-                }
-                const double lufs = off->m.mat.ls.integrerad(), tp = bm::lin2db(off->m.mat.tpMax), lra = off->m.mat.ls.lra();
-                juce::MessageManager::callAsync([jag, l, felText, lufs, tp, lra, bits, mal] {
-                    if (jag == nullptr) return;
-                    jag->exporterar = false;
-                    if (felText.isNotEmpty()) { jag->exportFel(felText); return; }
+            exporteraTill(mal, bits, false);
+        });
+       #endif
+    }
+    // sedanValj (iPad): filen är skriven till en tillfällig plats; visa Filer så att man väljer var den ska ligga
+    void exporteraTill(const juce::File& mal, int bits, bool sedanValj) {
+        analysOm = 0; exporterar = true;
+        const int min = ++omgang;
+        auto l = lat;
+        auto off = std::make_shared<bm::Offline>();
+        off->m.forbered(l->fs); off->m.kopieraInstallningar(motor);
+        juce::Component::SafePointer<Huvud> jag(this);
+        pool.addJob([this, jag, l, off, min, bits, mal, sedanValj] {
+            juce::AudioBuffer<float> ut(2, l->buf.getNumSamples());
+            juce::String felText;
+            if (!korAllt(*off, *l, &ut, min, "exp")) felText = "Interrupted.";
+            else felText = skrivWav(mal, ut, l->fs, bits);
+            const double lufs = off->m.mat.ls.integrerad(), tp = bm::lin2db(off->m.mat.tpMax), lra = off->m.mat.ls.lra();
+            juce::MessageManager::callAsync([jag, l, felText, lufs, tp, lra, bits, mal, sedanValj] {
+                if (jag == nullptr) return;
+                jag->exporterar = false;
+                if (felText.isNotEmpty()) { jag->exportFel(felText); return; }
+                auto klart = [jag, l, lufs, tp, lra, bits, mal] {
                     auto o = medd("exp"); o->setProperty("id", l->id); o->setProperty("state", "done"); o->setProperty("p", 1.0);
                     o->setProperty("namn", mal.getFileName()); o->setProperty("bits", bits); o->setProperty("fs", l->fs);
                     o->setProperty("lufs", tal(lufs)); o->setProperty("tp", tal(tp)); o->setProperty("lra", tal(lra));
                     jag->skicka(o.get());
                     jag->analysOm = 3;   // analysen avbröts av exporten: kör den igen
+                };
+                if (!sedanValj) { klart(); return; }
+                jag->valjare = std::make_unique<juce::FileChooser>("Save the master", mal, "*.wav");
+                jag->valjare->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles, [jag, mal, klart](const juce::FileChooser& fc) {
+                    const bool sparad = !fc.getURLResults().isEmpty();
+                    mal.deleteFile();
+                    if (jag == nullptr) return;
+                    if (sparad) klart();
+                    else { auto o = medd("exp"); o->setProperty("state", "avbrutet"); jag->skicka(o.get()); jag->analysOm = 3; }
                 });
             });
         });
@@ -916,9 +947,13 @@ private:
         Fonster() : DocumentWindow("BLONDA MASTER", juce::Colour(0xfff5f5f5), DocumentWindow::allButtons) {
             setUsingNativeTitleBar(true);
             setContentOwned(new Huvud(), true);
+           #if JUCE_IOS
+            setFullScreen(true);
+           #else
             setResizable(true, false);
             setResizeLimits(1000, 660, 6000, 4000);
             centreWithSize(getWidth(), getHeight());
+           #endif
             setVisible(true);
         }
         void closeButtonPressed() override { juce::JUCEApplication::getInstance()->systemRequestedQuit(); }

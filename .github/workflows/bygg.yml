@@ -162,7 +162,7 @@ jobs:
   testflight:
     needs: [linux, mac]
     if: github.ref == 'refs/heads/main'
-    runs-on: macos-15   # macos-26-maskinerna har långa köer; macos-15 har också Xcode 26 (kontrolleras nedan)
+    runs-on: macos-15-intel   # Apple Silicon-maskinerna hos GitHub har långa köer; Intel-maskinen bygger samma universella app (Xcode 26 kontrolleras nedan)
     timeout-minutes: 60
     env: { K: "${{ secrets.ASC_KEY_ID }}", I: "${{ secrets.ASC_ISSUER_ID }}", P: "${{ secrets.ASC_KEY_P8 }}", PAKET: se.blonda.master, TEAM: 369Y338GQN }
     steps:

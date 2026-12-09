@@ -107,6 +107,16 @@ jobs:
           if grep -q "^REDO" ljud2.txt; then sudo killall coreaudiod; fi
           wait $PID || true
           echo "UTAN VAKT:"; cat ljud2.txt
+      - name: Testa sandlådan (som TestFlight-bygget) - gränssnittet ska starta även där
+        run: |
+          rm -rf sandlada && mkdir sandlada && cp -R "build/BlondaMaster_artefacts/Release/BLONDA MASTER.app" sandlada/
+          printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' '<plist version="1.0"><dict>' \
+            '<key>com.apple.security.app-sandbox</key><true/>' '<key>com.apple.security.files.user-selected.read-write</key><true/>' \
+            '<key>com.apple.security.network.client</key><true/>' '</dict></plist>' > sandlada/ent.plist
+          plutil -lint sandlada/ent.plist
+          codesign --force -s - --options runtime --entitlements sandlada/ent.plist "sandlada/BLONDA MASTER.app"
+          "sandlada/BLONDA MASTER.app/Contents/MacOS/BLONDA MASTER" --test-ui | tee sandlada.txt
+          grep -q "^OK " sandlada.txt
       - name: Starta appen och ta en skärmdump
         continue-on-error: true
         run: |
@@ -142,3 +152,105 @@ jobs:
         run: |
           gh release view senaste > /dev/null 2>&1 || gh release create senaste --title "Senaste bygget" --notes "Byggs automatiskt från main." --prerelease
           gh release upload senaste ut/*.zip --clobber
+
+  # ------------------------------------------------------------------ TestFlight (Mac)
+  # När linux och mac är gröna på main går BLONDA MASTER till TestFlight av sig själv, som BRIS och SEQ.3.
+  # Kräver App Store Connect-nyckeln i repots secrets ASC_KEY_ID, ASC_ISSUER_ID och ASC_KEY_P8 (samma nyckel som BRIS)
+  # och att appen finns i App Store Connect (macOS, paket-id se.blonda.master). Saknas något av det hoppas jobbet över
+  # med en varning. Signeringen görs per körning (två certifikat och en profil, som tas bort igen: tools/asc.py).
+  # TestFlight-bygget kör i Apples sandlåda (krav för Mac App Store): det når bara filer man själv väljer eller släpper.
+  testflight:
+    needs: [linux, mac]
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-26
+    timeout-minutes: 60
+    env: { K: "${{ secrets.ASC_KEY_ID }}", I: "${{ secrets.ASC_ISSUER_ID }}", P: "${{ secrets.ASC_KEY_P8 }}", PAKET: se.blonda.master, TEAM: 369Y338GQN }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Nyaste Xcode
+        run: |
+          X=$(ls -d /Applications/Xcode_*.app | grep -v -i beta | sort -V | tail -1); echo "Xcode: $X"; sudo xcode-select -s "$X/Contents/Developer"
+          xcodebuild -version
+      - name: Nyckeln och appen i App Store Connect
+        id: nyckel
+        run: |
+          if [ -z "$K" ] || [ -z "$I" ] || [ -z "$P" ]; then
+            echo "::warning::TestFlight: secrets ASC_KEY_ID, ASC_ISSUER_ID och ASC_KEY_P8 saknas i blonda-master, så inget laddas upp"
+            echo "finns=0" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          mkdir -p ~/.appstoreconnect/private_keys; F=~/.appstoreconnect/private_keys/AuthKey_$K.p8
+          if printf '%s' "$P" | grep -q "BEGIN PRIVATE KEY"; then printf '%s\n' "$P" > $F
+          else { echo "-----BEGIN PRIVATE KEY-----"; printf '%s' "$P" | tr -d ' \r' | grep -v '^$'; echo "-----END PRIVATE KEY-----"; } > $F; fi
+          openssl pkey -in $F -noout 2>/dev/null || { echo "::error::secret ASC_KEY_P8 är ingen giltig .p8-nyckel"; exit 1; }
+          cp $F "$RUNNER_TEMP/asc.p8"
+          python3 -m pip install --break-system-packages -q pyjwt cryptography requests 2>/dev/null || python3 -m pip install -q pyjwt cryptography requests
+          set +e; APPID=$(python3 tools/asc.py app $PAKET); KOD=$?; set -e
+          if [ $KOD = 3 ]; then
+            echo "::warning::TestFlight: appen $PAKET finns inte i App Store Connect än (Appar > + > Ny app, macOS), så inget laddas upp"
+            echo "finns=0" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          [ $KOD = 0 ] || { echo "$APPID"; exit 1; }
+          echo "appid=$APPID" >> "$GITHUB_OUTPUT"; echo "finns=1" >> "$GITHUB_OUTPUT"
+      - name: Signering för den här körningen (två certifikat och en profil)
+        if: steps.nyckel.outputs.finns == '1'
+        run: |
+          S="$RUNNER_TEMP/sign"
+          python3 tools/asc.py setup "$S" $PAKET
+          KC="$RUNNER_TEMP/ci.keychain-db"
+          security create-keychain -p ci "$KC" && security set-keychain-settings -lut 3600 "$KC" && security unlock-keychain -p ci "$KC"
+          for d in app pkg; do
+            openssl x509 -inform der -in "$S/$d.der" -out "$S/$d.pem"
+            openssl pkcs12 -export -legacy -inkey "$S/$d.key" -in "$S/$d.pem" -out "$S/$d.p12" -passout pass:ci 2>/dev/null \
+              || openssl pkcs12 -export -inkey "$S/$d.key" -in "$S/$d.pem" -out "$S/$d.p12" -passout pass:ci
+            security import "$S/$d.p12" -k "$KC" -P ci -T /usr/bin/codesign -T /usr/bin/productbuild -T /usr/bin/security
+          done
+          security set-key-partition-list -S apple-tool:,apple:,codesign:,productbuild: -s -k ci "$KC" > /dev/null
+          security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+          security find-identity -v "$KC" | sed 's/[0-9A-F]\{40\}/<sha1>/'
+      - name: Bygg (universell) med byggnummer
+        if: steps.nyckel.outputs.finns == '1'
+        run: |
+          BUILD=$(date -u +%Y%m%d%H%M); echo "BUILD=$BUILD" >> "$GITHUB_ENV"
+          cmake -B build -G Xcode -DMASTER_BUILD=$BUILD > /dev/null
+          set -o pipefail
+          cmake --build build --config Release -j4 -- -quiet CODE_SIGN_IDENTITY=- 2>&1 | grep -E "error|BUILD" || true
+          APP="build/BlondaMaster_artefacts/Release/BLONDA MASTER.app"
+          test -d "$APP"; lipo -info "$APP/Contents/MacOS/BLONDA MASTER"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" -c "Print :CFBundleVersion" -c "Print :LSApplicationCategoryType" -c "Print :LSMinimumSystemVersion" "$APP/Contents/Info.plist"
+      - name: Signera för Mac App Store (sandlåda) och gör paketet
+        if: steps.nyckel.outputs.finns == '1'
+        run: |
+          S="$RUNNER_TEMP/sign"; KC="$RUNNER_TEMP/ci.keychain-db"
+          APP="build/BlondaMaster_artefacts/Release/BLONDA MASTER.app"
+          cp "$S/app.provisionprofile" "$APP/Contents/embedded.provisionprofile"
+          cat > "$S/ent.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>com.apple.security.app-sandbox</key><true/>
+            <key>com.apple.security.files.user-selected.read-write</key><true/>
+            <key>com.apple.security.network.client</key><true/>
+            <key>com.apple.application-identifier</key><string>$TEAM.$PAKET</string>
+            <key>com.apple.developer.team-identifier</key><string>$TEAM</string>
+          </dict></plist>
+          PLIST
+          sed -i '' 's/^          //' "$S/ent.plist"; plutil -lint "$S/ent.plist"
+          xattr -cr "$APP"
+          HA=$(openssl x509 -in "$S/app.pem" -noout -fingerprint -sha1 | sed 's/.*=//; s/://g')
+          codesign --force --timestamp --options runtime --entitlements "$S/ent.plist" --keychain "$KC" -s "$HA" "$APP"
+          codesign --verify --strict --verbose=2 "$APP"
+          codesign -d --entitlements - "$APP" 2>/dev/null | grep -c "app-sandbox"
+          NAMN=$(openssl x509 -in "$S/pkg.pem" -noout -subject -nameopt multiline | sed -n 's/^ *commonName *= *//p')
+          productbuild --component "$APP" /Applications --sign "$NAMN" --keychain "$KC" --timestamp "$RUNNER_TEMP/BLONDA-MASTER.pkg"
+          pkgutil --check-signature "$RUNNER_TEMP/BLONDA-MASTER.pkg" | head -4
+      - name: Ladda upp till TestFlight
+        if: steps.nyckel.outputs.finns == '1'
+        run: |
+          V=$(tr -d ' \n' < VERSION)
+          xcrun altool --upload-package "$RUNNER_TEMP/BLONDA-MASTER.pkg" --type macos --apple-id "${{ steps.nyckel.outputs.appid }}" \
+            --bundle-id $PAKET --bundle-version "$BUILD" --bundle-short-version-string "$V" --apiKey "$K" --apiIssuer "$I" 2>&1 | tee upload.log || true
+          grep -qiE "UPLOAD SUCCEEDED|No errors uploading|Upload succeeded" upload.log || { echo "::error::uppladdningen till TestFlight gick inte (se loggen ovan)"; exit 1; }
+          echo "::notice::BLONDA MASTER $V (bygge $BUILD) är uppladdad till TestFlight"
+      - name: Ta bort körningens certifikat och profil
+        if: always() && steps.nyckel.outputs.finns == '1'
+        run: python3 tools/asc.py cleanup "$RUNNER_TEMP/sign"; security delete-keychain "$RUNNER_TEMP/ci.keychain-db" 2>/dev/null || true

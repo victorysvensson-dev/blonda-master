@@ -20,6 +20,10 @@ FetchContent_Declare(JUCE GIT_REPOSITORY https://github.com/juce-framework/JUCE.
 FetchContent_MakeAvailable(JUCE)
 
 set(MASTER_TEAM "" CACHE STRING "Apples utvecklar-team-id för signering (tomt = osignerat)")
+set(MASTER_BUILD "" CACHE STRING "Byggnummer (CFBundleVersion) för App Store/TestFlight; tomt = samma som versionen")
+if(MASTER_BUILD STREQUAL "")
+    set(MASTER_BUILD "${MASTER_VERSION}")
+endif()
 
 juce_add_gui_app(BlondaMaster
     PRODUCT_NAME "BLONDA MASTER"
@@ -27,6 +31,9 @@ juce_add_gui_app(BlondaMaster
     COMPANY_WEBSITE "https://blonda.studio"
     BUNDLE_ID "se.blonda.master"
     VERSION "${MASTER_VERSION}"
+    BUILD_VERSION "${MASTER_BUILD}"
+    # det här kräver App Store Connect av en Mac-app (stör inte det vanliga bygget)
+    PLIST_TO_MERGE "<plist version=\"1.0\"><dict><key>LSApplicationCategoryType</key><string>public.app-category.music</string><key>ITSAppUsesNonExemptEncryption</key><false/></dict></plist>"
     ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/resurser/ikon.png"
     NEEDS_WEB_BROWSER TRUE
     DEVELOPMENT_TEAM_ID "${MASTER_TEAM}")

@@ -1,0 +1,109 @@
+"""App Store Connect API för bygget (TestFlight, Mac). Nyckeln kommer från miljön: K = nyckel-id, I = issuer-id,
+P = .p8-texten (eller filen $RUNNER_TEMP/asc.p8). Samma sätt som BRIS och SEQ.3, men en Mac-app behöver två
+certifikat (ett för appen, ett för installationspaketet) och en Mac App Store-profil.
+
+  python3 tools/asc.py app <paket-id>            skriver appens id i App Store Connect (slutkod 3 om appen inte finns där)
+  python3 tools/asc.py setup <mapp> <paket-id>   paket-id (skapas om det saknas), två certifikat och en profil för körningen
+  python3 tools/asc.py cleanup <mapp>            tar bort körningens profil och återkallar certifikaten
+"""
+import base64
+import json
+import os
+import subprocess
+import sys
+import time
+
+import jwt
+import requests
+
+
+def nyckel():
+    f = os.path.join(os.environ.get("RUNNER_TEMP", "/tmp"), "asc.p8")
+    return open(f).read() if os.path.exists(f) else os.environ["P"]
+
+
+def tok():
+    t = int(time.time())
+    return jwt.encode({"iss": os.environ["I"], "iat": t, "exp": t + 1100, "aud": "appstoreconnect-v1"},
+                      nyckel(), algorithm="ES256", headers={"kid": os.environ["K"], "typ": "JWT"})
+
+
+def api(metod, vag, kropp=None):
+    r = requests.request(metod, "https://api.appstoreconnect.apple.com" + vag,
+                         headers={"Authorization": "Bearer " + tok(), "Content-Type": "application/json"},
+                         data=json.dumps(kropp) if kropp else None, timeout=60)
+    return r.status_code, (r.json() if r.content else {})
+
+
+def paket_id(ident, skapa=False):
+    s, j = api("GET", "/v1/bundleIds?filter[identifier]=" + ident + "&limit=200")
+    if s >= 300:
+        sys.exit("paket-id %s: %s %s" % (ident, s, j.get("errors")))
+    for d in j.get("data", []):
+        if d["attributes"]["identifier"] == ident:
+            return d["id"]
+    if not skapa:
+        sys.exit("paket-id %s finns inte i utvecklarkontot" % ident)
+    s, j = api("POST", "/v1/bundleIds", {"data": {"type": "bundleIds", "attributes": {
+        "identifier": ident, "name": "BLONDA MASTER", "platform": "MAC_OS"}}})
+    if s >= 300:
+        sys.exit("kunde inte skapa paket-id %s: %s %s" % (ident, s, j.get("errors")))
+    print("paket-id", ident, "skapat")
+    return j["data"]["id"]
+
+
+def certifikat(ut, namn, typ):
+    """Nytt certifikat (nyckeln görs här) som bara gäller den här körningen."""
+    subprocess.run(f"openssl req -new -newkey rsa:2048 -nodes -keyout {ut}/{namn}.key -out {ut}/{namn}.csr -subj '/CN=MASTER CI/C=SE' 2>/dev/null",
+                   shell=True, check=True)
+    s, j = api("POST", "/v1/certificates", {"data": {"type": "certificates", "attributes": {
+        "certificateType": typ, "csrContent": open(f"{ut}/{namn}.csr").read()}}})
+    if s >= 300:
+        sys.exit("certifikat %s: %s %s" % (typ, s, j.get("errors")))
+    open(f"{ut}/{namn}.der", "wb").write(base64.b64decode(j["data"]["attributes"]["certificateContent"]))
+    return j["data"]["id"]
+
+
+cmd = sys.argv[1]
+if cmd == "app":
+    s, j = api("GET", "/v1/apps?filter[bundleId]=" + sys.argv[2] + "&fields[apps]=bundleId,name")
+    if s >= 300:
+        sys.exit("appar: %s %s" % (s, j.get("errors")))
+    for d in j.get("data", []):
+        if d["attributes"]["bundleId"] == sys.argv[2]:
+            print(d["id"])
+            sys.exit(0)
+    sys.exit(3)
+
+elif cmd == "setup":
+    ut, app = sys.argv[2], sys.argv[3]
+    os.makedirs(ut, exist_ok=True)
+    ids = {"cert": [], "profiler": []}
+
+    def spara():
+        json.dump(ids, open(os.path.join(ut, "ids.json"), "w"))
+
+    bid = paket_id(app, skapa=True)
+    for namn, typ in (("app", "DISTRIBUTION"), ("pkg", "MAC_INSTALLER_DISTRIBUTION")):
+        ids["cert"].append(certifikat(ut, namn, typ))
+        spara()
+    pnamn = "MASTER CI %d" % int(time.time())
+    s, j = api("POST", "/v1/profiles", {"data": {"type": "profiles", "attributes": {"name": pnamn, "profileType": "MAC_APP_STORE"},
+               "relationships": {"bundleId": {"data": {"type": "bundleIds", "id": bid}},
+                                 "certificates": {"data": [{"type": "certificates", "id": ids["cert"][0]}]}}}})
+    if s >= 300:
+        sys.exit("profil: %s %s" % (s, j.get("errors")))
+    open(f"{ut}/app.provisionprofile", "wb").write(base64.b64decode(j["data"]["attributes"]["profileContent"]))
+    ids["profiler"].append({"id": j["data"]["id"], "namn": pnamn})
+    spara()
+    print("certifikat", ", ".join(ids["cert"]), "profil", pnamn)
+
+elif cmd == "cleanup":
+    try:
+        ids = json.load(open(os.path.join(sys.argv[2], "ids.json")))
+    except Exception:
+        sys.exit(0)
+    for p in ids.get("profiler", []):
+        print("tar bort profil", p["namn"], api("DELETE", "/v1/profiles/" + p["id"])[0])
+    for c in ids.get("cert", []):
+        print("återkallar certifikat", api("DELETE", "/v1/certificates/" + c)[0])

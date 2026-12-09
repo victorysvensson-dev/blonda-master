@@ -7,6 +7,12 @@ Steg ett (den här versionen) är fristående: man lägger in egna ljudfiler. Po
 Steg två blir synken: inskickade låtar och demos listas i programmet, och mastern sparas som en egen version
 bredvid originalet (originalet skrivs aldrig över), för admin och editors.
 
+## 0.7.5
+
+- **TestFlight (Mac):** bygget laddar upp appen till TestFlight av sig självt när App Store Connect-nyckeln finns i repots secrets och appen finns i App Store Connect (se `.github/workflows/bygg.yml`, jobbet testflight). TestFlight-bygget kör i Apples sandlåda; det vanliga bygget (installera-mac.sh) är som förut. De två har var sina inställningar.
+- Export fungerar även i sandlådan (filen skrivs i temp-mappen och kopieras till den valda platsen när appen inte får skriva bredvid).
+- Sandlådan provas i varje Mac-bygge: gränssnittet ska starta där.
+
 ## 0.7.4
 
 - **Byta låt medan analysen pågår:** listan revs och byggdes om för varje procent av analysen, så knappen försvann mitt i klicket. Nu finns raderna kvar och bara texten byts. Listan behåller också sin rullning.

@@ -14,6 +14,7 @@
 #endif
 
 static bool gTestLjud = false;   // --test-audio
+static bool gTestUi = false;     // --test-ui: avslutar med 0 när gränssnittet har startat (används för att prova sandlådan)
 static bool gIngenVakt = false;  // --no-watchdog: bara för att visa att självtestet faller utan vakten
 #if JUCE_MAC
 // app/mac_webbvy.mm
@@ -66,11 +67,19 @@ std::shared_ptr<Lat> lasFil(juce::AudioFormatManager& format, const juce::File& 
 // ligger kvar under rätt namn. Ger en feltext, eller tomt när det gick bra.
 juce::String skrivWav(const juce::File& mal, juce::AudioBuffer<float>& ut, double fs, int bits) {
     if (bits == 16) { uint32_t st = (uint32_t)juce::Time::currentTimeMillis() | 1u; bm::ditra16(ut.getWritePointer(0), ut.getNumSamples(), st); bm::ditra16(ut.getWritePointer(1), ut.getNumSamples(), st); }
-    const auto tmp = mal.getSiblingFile(mal.getFileName() + ".part");
+    // I App Store-bygget (sandlådan) får appen bara skriva till just den fil man valde, inte bredvid den:
+    // går det inte att skapa filen bredvid skrivs den i temp-mappen och kopieras sedan dit.
+    auto tmp = mal.getSiblingFile(mal.getFileName() + ".part");
     tmp.deleteFile();
+    bool bredvid = true;
     juce::String felText;
     {
         std::unique_ptr<juce::OutputStream> strom = tmp.createOutputStream();
+        if (strom == nullptr) {
+            bredvid = false;
+            tmp = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("blonda-master-" + juce::Uuid().toString() + ".part");
+            strom = tmp.createOutputStream();
+        }
         if (strom == nullptr) felText = "The file could not be written there.";
         else {
             juce::WavAudioFormat wav;
@@ -79,7 +88,11 @@ juce::String skrivWav(const juce::File& mal, juce::AudioBuffer<float>& ut, doubl
             else if (!skrivare->writeFromAudioSampleBuffer(ut, 0, ut.getNumSamples())) felText = "Writing failed (is the disk full?).";
         }
     }
-    if (felText.isEmpty() && !tmp.moveFileTo(mal)) felText = "The file could not be saved under that name.";
+    if (felText.isEmpty()) {
+        const bool ok = bredvid ? tmp.moveFileTo(mal) : tmp.copyFileTo(mal);
+        if (!ok) felText = "The file could not be saved under that name.";
+        if (!bredvid) tmp.deleteFile();
+    }
     if (felText.isNotEmpty()) tmp.deleteFile();
     return felText;
 }
@@ -360,6 +373,7 @@ private:
             skicka(o.get());
             if (startFel.isNotEmpty()) fel("The audio output could not be opened: " + startFel);
             skickaUtgangar();
+            if (gTestUi) { printf("OK    granssnittet startade (utgang: %s)\n", utgangNu().toRawUTF8()); fflush(stdout); juce::JUCEApplication::getInstance()->setApplicationReturnValue(0); juce::JUCEApplication::quit(); }
             // sidan laddades om (t.ex. Reload i webbvyns meny): den har glömt låtarna, så listan skickas igen.
             // Gränssnittet väljer då den första och läser in den på nytt; kedjorna finns sparade per låt.
             if (!filer.empty()) {
@@ -881,6 +895,8 @@ public:
         if (rad.contains("--test-drop")) { setApplicationReturnValue(masterSlappSjalvtest()); quit(); return; }
        #endif
         gTestLjud = rad.contains("--test-audio");
+        gTestUi = rad.contains("--test-ui");
+        if (gTestUi) juce::Timer::callAfterDelay(25000, [] { printf("FEL   granssnittet startade inte inom 25 s\n"); fflush(stdout); juce::JUCEApplication::getInstance()->setApplicationReturnValue(1); juce::JUCEApplication::quit(); });
         gIngenVakt = rad.contains("--no-watchdog");
         fonster = std::make_unique<Fonster>(); oppna(rad);
     }

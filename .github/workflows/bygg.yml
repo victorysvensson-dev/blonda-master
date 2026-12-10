@@ -322,7 +322,7 @@ jobs:
           sleep 15
           T 240 xcrun simctl install $UDID "$APP"
           for forsok in 1 2 3; do
-            (for n in 1 2 3 4 5 6 7 8; do sleep 8; xcrun simctl io $UDID screenshot shots/telefon$n.png > /dev/null 2>&1 || true; done) &
+            (for n in 1 2 3 4 5 6 7 8; do sleep 8; xcrun simctl io $UDID screenshot --display=1 shots/telefon$n.png > /dev/null 2>&1 || xcrun simctl io $UDID screenshot shots/telefon$n.png > /dev/null 2>&1 || true; done) &
             T 300 xcrun simctl launch --console-pty $UDID se.blonda.master --test-ui 2>&1 | tee uit.txt || true
             wait
             grep -a -q "^OK " uit.txt && break
@@ -334,7 +334,8 @@ jobs:
           xcrun simctl boot $UDID || true; T 300 xcrun simctl bootstatus $UDID -b || true
           T 240 xcrun simctl launch $UDID se.blonda.master || true
           sleep 150
-          T 120 xcrun simctl io $UDID screenshot shots/telefon.png || true
+          T 120 xcrun simctl io $UDID screenshot --display=1 shots/telefon.png || T 120 xcrun simctl io $UDID screenshot shots/telefon.png || true
+          T 120 xcrun simctl io $UDID screenshot --display=3 shots/telefon_inre.png || true
           T 120 xcrun simctl shutdown $UDID || true
           grep -a "^OK " uit.txt | grep -q "flikar 1"
       - name: Skärmdump till grenen ci-bilder-ios

@@ -7,6 +7,12 @@ Steg ett (den här versionen) är fristående: man lägger in egna ljudfiler. Po
 Steg två blir synken: inskickade låtar och demos listas i programmet, och mastern sparas som en egen version
 bredvid originalet (originalet skrivs aldrig över), för admin och editors.
 
+## 0.9.0
+- iPhone och iPhone Duo: appen finns nu för telefon också, i helskärm (ingen delad skärm), på höjden och på tvären.
+- Kompakt läge under 1000 punkters bredd: en vy i taget med flikarna TRACKS, MASTER och METERS längst ner. Play och ljudstyrkan finns alltid i flikraden. Utfälld Duo på tvären visar mastern och mätarna bredvid varandra.
+- Börjar på TRACKS när inget är inläst och går till MASTER när en låt kommer in eller väljs.
+- Bygget prövar nu också appen i en iPhone-simulator (iPhone Duo om Xcode har den), och simulatorproven görs om upp till tre gånger när maskinen är långsam.
+
 ## 0.8.1
 
 - iPad: rätt text när ingen låt är inläst ("Tap + to add audio files").

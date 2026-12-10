@@ -339,6 +339,37 @@ with sync_playwright() as p:
     pg.wait_for_function("!__master.S.batchPagar", timeout=120000)
     krav(pagick and bytt and rad1.evaluate("n => n.isConnected"), "man kan byta låt medan analysen pågår (raderna i listan byts inte ut)")
     krav(not logs, "inga fel eller varningar i konsolen" + ("" if not logs else ": " + " | ".join(logs[:6])))
+    # kompakt läge: telefon, hopfälld och utfälld iPhone Duo. En vy i taget, flikar längst ner, inget utanför skärmen.
+    for namn, w, h in (("hopfalld Duo", 466, 678), ("utfalld Duo, hog", 626, 890), ("utfalld Duo, bred", 890, 626), ("iPhone", 393, 852)):
+        c2 = b.new_context(viewport={"width": w, "height": h}, device_scale_factor=2, has_touch=True)
+        p2 = c2.new_page(); l2 = []
+        p2.on("console", lambda m: l2.append(m.text) if m.type in ("error", "warning") else None); p2.on("pageerror", lambda e: l2.append(str(e)))
+        p2.goto(URL); p2.wait_for_function("window.__master && __master.S.defs")
+        start = p2.evaluate("document.documentElement.dataset.flik")
+        with p2.expect_file_chooser() as fc: p2.click("#add")
+        fc.value.set_files([f"{TMP}/Musik 44k.wav"])
+        p2.wait_for_function("__master.S.cur && __master.S.cur.ok && __master.S.full && __master.S.full.state === 'done' && !__master.S.batchPagar", timeout=90000)
+        p2.wait_for_timeout(600)
+        efter = p2.evaluate("document.documentElement.dataset.flik")
+        def utanfor():
+            return p2.evaluate("""() => { const W = innerWidth, ut = []; document.querySelectorAll('#app *').forEach(e => { if (e.closest('canvas, svg') && e.tagName !== 'CANVAS') return; const r = e.getBoundingClientRect(); if (r.width && r.height && (r.right > W + 1 || r.left < -1)) ut.push(e.id || e.className); }); return ut.slice(0, 5).join(','); }""")
+        ute = [utanfor()]
+        bred = w >= 820
+        if not bred:
+            p2.click("#flikar button[data-flik=mat]"); p2.wait_for_timeout(200); ute.append(utanfor())
+            ensam = p2.evaluate("getComputedStyle(document.querySelector('#mitt')).display === 'none' && getComputedStyle(document.querySelector('#mat')).display !== 'none'")
+        else:
+            ensam = p2.evaluate("getComputedStyle(document.querySelector('#mitt')).display !== 'none' && getComputedStyle(document.querySelector('#mat')).display !== 'none'")
+        p2.click("#flikar button[data-flik=lat]"); p2.wait_for_timeout(200); ute.append(utanfor())
+        p2.click("#lista .lat"); p2.wait_for_timeout(300)
+        tillbaka = p2.evaluate("document.documentElement.dataset.flik")
+        p2.click("#play2"); p2.wait_for_function("document.querySelector('#app').classList.contains('spelar')", timeout=10000); p2.click("#play2")
+        sidan = p2.evaluate("document.documentElement.scrollWidth <= innerWidth && document.documentElement.scrollHeight <= innerHeight")
+        krav(start == "lat" and efter == "mitt" and tillbaka == "mitt", f"kompakt ({namn}): börjar på TRACKS, går till MASTER när en låt kommer in eller väljs")
+        krav(not any(ute) and sidan, f"kompakt ({namn}): inget hamnar utanför skärmen" + ("" if not any(ute) else ": " + " / ".join(ute)))
+        krav(ensam, f"kompakt ({namn}): " + ("mastern och mätarna bredvid varandra" if bred else "en vy i taget"))
+        krav(not l2, f"kompakt ({namn}): inga fel i konsolen" + ("" if not l2 else ": " + " | ".join(l2[:3])))
+        p2.screenshot(path=f"{UT}/kompakt_{w}x{h}.png"); c2.close()
     b.close()
 
 print("\n" + ("WEBBTESTERNA GICK INTE IGENOM" if fel else "ALLA WEBBTESTER GICK IGENOM") + f" ({len(fel)} fel)")

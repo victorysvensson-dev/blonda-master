@@ -24,7 +24,7 @@ const Bridge = (() => {
     return { mode: "juce", on, send(m) { if (m.t === "store") m = { t: "store", json: ascii(m.json) }; be.emitEvent("master", m); }, start() {
       // m\u00e5tten f\u00f6ljer med, s\u00e5 att bygget kan kontrollera att sidan verkligen syns (iPad-simulatorn)
       let lay = "";
-      try { const a = document.querySelector("#app").getBoundingClientRect(), h = document.querySelector("header").getBoundingClientRect(); lay = "win " + innerWidth + "x" + innerHeight + " app " + Math.round(a.left) + "," + Math.round(a.top) + " " + Math.round(a.width) + "x" + Math.round(a.height) + " header " + Math.round(h.width) + "x" + Math.round(h.height) + " dpr " + devicePixelRatio + " vis " + document.visibilityState; } catch (e) { lay = "fel " + e; }
+      try { const a = document.querySelector("#app").getBoundingClientRect(), h = document.querySelector("header").getBoundingClientRect(); lay = "win " + innerWidth + "x" + innerHeight + " app " + Math.round(a.left) + "," + Math.round(a.top) + " " + Math.round(a.width) + "x" + Math.round(a.height) + " header " + Math.round(h.width) + "x" + Math.round(h.height) + " flikar " + (getComputedStyle(document.querySelector("#flikar")).display !== "none" ? 1 : 0) + " dpr " + devicePixelRatio + " vis " + document.visibilityState; } catch (e) { lay = "fel " + e; }
       be.emitEvent("master", { t: "hello", lay });
     }, addFiles() {} };
   }

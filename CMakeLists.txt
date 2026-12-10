@@ -46,10 +46,10 @@ juce_add_gui_app(BlondaMaster
     # iPad (påverkar inte Mac-bygget): ljudet fortsätter i bakgrunden, alla riktningar, exporterade filer syns i Filer
     BACKGROUND_AUDIO_ENABLED TRUE
     STATUS_BAR_HIDDEN TRUE
-    REQUIRES_FULL_SCREEN FALSE
+    REQUIRES_FULL_SCREEN TRUE
     IPAD_SCREEN_ORIENTATIONS UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
-    IPHONE_SCREEN_ORIENTATIONS UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
-    TARGETED_DEVICE_FAMILY "2"
+    IPHONE_SCREEN_ORIENTATIONS UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
+    TARGETED_DEVICE_FAMILY "1,2"
     FILE_SHARING_ENABLED TRUE
     DOCUMENT_BROWSER_ENABLED TRUE
     DEVELOPMENT_TEAM_ID "${MASTER_TEAM}")

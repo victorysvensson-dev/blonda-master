@@ -208,18 +208,92 @@ main > section { min-height: 0; min-width: 0; }
 #slapp { position: fixed; inset: 0; display: none; place-items: center; background: color-mix(in srgb, var(--a) 88%, transparent); color: var(--a-ink); font-size: 22px; letter-spacing: .4em; font-weight: 500; z-index: 40; pointer-events: none; }
 #slapp.on { display: grid; }
 
+#flikar { display: none; }
+/* ------------------------------------------------------------------------------------------------ kompakt läge
+   Telefon, utfälld iPhone Duo, smal iPad och smala fönster: en vy i taget med flikar längst ner, som en app i
+   helskärm. Inget rullar på sidan; varje vy rullar för sig. Från 820 px bredd ligger mätarna bredvid mastern. */
 @media (max-width: 1000px) {
-  html, body { overflow: auto; }
-  #app { position: static; min-height: 100%; }
-  main { grid-template-columns: 1fr; }
-  #lat, #mat { border: 0; border-bottom: 1px solid var(--line); }
-  #lista { max-height: 180px; }
-  #mitt { grid-template-rows: var(--vagh, 110px) auto 40px 78px 330px 100px; }
-  #transport { flex-wrap: wrap; padding: 10px 16px; row-gap: 10px; }
-  #kedja { grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: 78px; }
-  #mitt { grid-template-rows: var(--vagh, 120px) auto 40px auto 420px 100px; }
+  #app { grid-template-rows: 46px minmax(0, 1fr) 54px; grid-template-columns: minmax(0, 1fr); }
+  header > *, #mitt > *, #flikar > * { min-width: 0; }
+  #titel { flex: 1 1 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  header { gap: 14px; padding: 0 14px; }
+  #fmt { display: none; }
+  #titel { font-size: 11px; }
+  main { grid-template-columns: minmax(0, 1fr); }
+  main > #lat, main > #mitt, main > #mat { display: none; border: 0; }
+  :root[data-flik="lat"] main > #lat, :root[data-flik="mitt"] main > #mitt, :root[data-flik="mat"] main > #mat { display: flex; flex-direction: column; }
+  :root:not([data-flik]) main > #mitt { display: flex; flex-direction: column; }
+  #ldrag, #vdrag { display: none; }
+  #lista { max-height: none; flex: 1; }
+  .lat { padding-top: 14px; padding-bottom: 14px; }
+  .lat .x { opacity: .55; padding: 6px; right: 6px; top: 8px; }
+  #mitt { overflow-y: auto; -webkit-overflow-scrolling: touch; }
+  #mitt > * { flex: none; }
+  #vag { height: var(--vagh, 132px); }
+  #transport { flex-wrap: wrap; padding: 10px 14px; row-gap: 10px; column-gap: 10px; }
+  #transport .fj { display: none; }
+  #kedjehuvud { flex-wrap: wrap; row-gap: 8px; padding-top: 8px; padding-bottom: 8px; height: auto; min-height: 40px; }
+  #kinfo { display: none; }
+  #kedja { grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: 74px; height: auto; }
+  .pl8:nth-child(-n+4) { border-bottom: 1px solid var(--line); }
+  .pl8:nth-child(4n) { border-right: 0; }
+  #panel { min-height: 0; overflow: visible; }
+  .ph { flex-wrap: wrap; height: auto; min-height: 44px; padding: 8px 14px; row-gap: 8px; }
+  .ph .v { display: none; }
+  .ov { flex: none; height: 230px; }
   .rattar { flex-wrap: wrap; }
-  .grp { flex: 1 1 30%; border-bottom: 1px solid var(--line); }
+  .grp { flex: 1 1 30%; border-bottom: 1px solid var(--line); padding: 10px 6px 12px; }
+  .rattar.fa .grp { flex: 1 1 auto; padding: 12px 10px 14px; }
+  .rattar.fa .gk { gap: 12px; }
+  .ratt svg { width: 42px; height: 42px; }
+  .ratt .rv { font-size: 10.5px; }
+  .ratt .rn { font-size: 7.5px; }
+  .gl { font-size: 8px; margin-bottom: 9px; }
+  #spek { height: 96px; }
+  #mat { overflow-y: auto; -webkit-overflow-scrolling: touch; }
+  .kn { min-height: 30px; }
+  #flikar { display: flex; align-items: center; gap: 6px; padding: 0 12px; border-top: 1px solid var(--line); background: var(--bg); }
+  #flikar button[data-flik] { height: 34px; padding: 0 14px; border: 1px solid var(--line); border-radius: 17px; font-size: 9.5px; letter-spacing: .16em; color: var(--mute); }
+  #flikar button[data-flik].on { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+  #flikar .fj { flex: 1; }
+  #fnu { font-size: 10px; letter-spacing: .06em; font-variant-numeric: tabular-nums; color: var(--mute); margin-right: 10px; white-space: nowrap; }
+  #play2 { width: 38px; height: 38px; }
+  #toast { bottom: 70px; max-width: 92vw; }
+}
+/* utfälld iPhone Duo på tvären, iPad på höjden: mastern och mätarna bredvid varandra */
+@media (min-width: 820px) and (max-width: 1000px) {
+  main { grid-template-columns: minmax(0, 1fr) 252px; }
+  :root[data-flik="mitt"] main > #mat, :root:not([data-flik]) main > #mat, :root[data-flik="mat"] main > #mat { display: flex; flex-direction: column; border-left: 1px solid var(--line); }
+  :root[data-flik="mat"] main > #mitt { display: flex; flex-direction: column; }
+  :root[data-flik="lat"] main { grid-template-columns: minmax(0, 1fr); }
+  #flikar button[data-flik="mat"] { display: none; }
+  #kedja { grid-template-columns: repeat(8, minmax(0, 1fr)); }
+  .pl8:nth-child(-n+4) { border-bottom: 0; }
+  .pl8:nth-child(4n) { border-right: 1px solid var(--line); }
+  .pl8:last-child { border-right: 0; }
+}
+/* telefon på höjden och hopfälld iPhone Duo: låtnamnet får en egen rad under loggan */
+@media (max-width: 560px) {
+  #app { grid-template-rows: auto minmax(0, 1fr) 54px; }
+  header { flex-wrap: wrap; row-gap: 0; padding: 0 12px; gap: 10px; }
+  header > .logo, header > #ver, header > .hright { height: 42px; display: flex; align-items: center; }
+  .logo { font-size: 12px; letter-spacing: .5em; }
+  #ver { flex: none; width: 165px; height: 16px; margin: 13px 0; }
+  header > .hright { margin-left: auto; }
+  header > #titel { order: 9; flex: 1 1 100%; height: 26px; line-height: 26px; border-top: 1px solid var(--line); margin: 0 -12px; padding: 0 12px; }
+  header > #titel:empty { display: none; }
+  #flikar { gap: 4px; padding: 0 8px; }
+  #flikar button[data-flik] { padding: 0 11px; letter-spacing: .12em; }
+  #fnu { margin-right: 6px; }
+  #vag .vkn { transform-origin: right bottom; }
+  .grp { flex: 1 1 45%; }
+  .ov { height: 200px; }
+}
+/* låg skärm (telefon på tvären): mindre huvud och flikrad */
+@media (max-width: 1000px) and (max-height: 500px) {
+  #app { grid-template-rows: 38px minmax(0, 1fr) 46px; }
+  #vag { height: var(--vagh, 100px); }
+  .ov { height: 180px; }
 }
 @media (max-width: 1400px) { .pl8 .nm { font-size: 9.5px; letter-spacing: .04em; } .pl8 { padding-left: 10px; padding-right: 8px; } }
 .vkn .kn.gul { background: var(--a); color: var(--a-ink); border-color: var(--a); }

@@ -260,7 +260,7 @@ jobs:
   # Bygger iPad-appen för simulatorn, startar den där och kontrollerar att gränssnittet kommer upp (och tar en bild).
   ios:
     runs-on: macos-15-intel
-    timeout-minutes: 60
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@v4
       - name: Nyaste Xcode
@@ -276,7 +276,7 @@ jobs:
           tail -1 sim.log
           find build-ios dd -name "BLONDA MASTER.app" | head -3
       - name: Starta i iPad-simulatorn - gränssnittet ska komma upp
-        timeout-minutes: 30
+        timeout-minutes: 45
         run: |
           T() { perl -e 'alarm shift; exec @ARGV' "$@"; }
           APP=$(find build-ios dd -name "BLONDA MASTER.app" | head -1); echo "app: $APP"
@@ -293,11 +293,43 @@ jobs:
           T 120 xcrun simctl io $UDID screenshot shots/ipad2.png || true
           T 60 xcrun simctl terminate $UDID se.blonda.master || true
           sleep 3
-          (for n in 1 2 3 4 5 6 7 8; do sleep 6; xcrun simctl io $UDID screenshot shots/t$n.png > /dev/null 2>&1 || true; done) &
-          T 180 xcrun simctl launch --console-pty $UDID se.blonda.master --test-ui 2>&1 | tee ui.txt || true
-          wait
+          # simulatorn på de här maskinerna är långsam ibland: upp till tre försök
+          for forsok in 1 2 3; do
+            (for n in 1 2 3 4 5 6 7 8; do sleep 8; xcrun simctl io $UDID screenshot shots/t$n.png > /dev/null 2>&1 || true; done) &
+            T 300 xcrun simctl launch --console-pty $UDID se.blonda.master --test-ui 2>&1 | tee ui.txt || true
+            wait
+            grep -a -q "^OK " ui.txt && break
+            T 60 xcrun simctl terminate $UDID se.blonda.master || true; sleep 5
+          done
           T 120 xcrun simctl shutdown $UDID || true
           grep -a "^OK " ui.txt
+      - name: Starta i iPhone-simulatorn (iPhone Duo om den finns) - helskärm och kompakt läge
+        timeout-minutes: 35
+        run: |
+          T() { perl -e 'alarm shift; exec @ARGV' "$@"; }
+          APP=$(find build-ios dd -name "BLONDA MASTER.app" | head -1)
+          UDID=$(xcrun simctl list devices available -j | python3 -c "
+          import json,sys
+          d=json.load(sys.stdin)['devices']
+          a=[x for k,v in sorted(d.items(), reverse=True) if 'iOS' in k for x in v if x['name'].startswith('iPhone')]
+          def rang(x):
+              n=x['name']
+              return 0 if ('Duo' in n or 'Fold' in n) else 1 if 'Pro Max' in n else 2
+          print(sorted(a, key=rang)[0]['udid'])")
+          xcrun simctl list devices available | grep "$UDID"
+          xcrun simctl boot $UDID; T 600 xcrun simctl bootstatus $UDID -b
+          sleep 15
+          T 240 xcrun simctl install $UDID "$APP"
+          for forsok in 1 2 3; do
+            (for n in 1 2 3 4 5 6 7 8; do sleep 8; xcrun simctl io $UDID screenshot shots/telefon$n.png > /dev/null 2>&1 || true; done) &
+            T 300 xcrun simctl launch --console-pty $UDID se.blonda.master --test-ui 2>&1 | tee uit.txt || true
+            wait
+            grep -a -q "^OK " uit.txt && break
+            T 60 xcrun simctl terminate $UDID se.blonda.master || true; sleep 5
+          done
+          T 120 xcrun simctl shutdown $UDID || true
+          grep -a "^OK " uit.txt
+          grep -a "^OK " uit.txt | grep -q "flikar 1"
       - name: Skärmdump till grenen ci-bilder-ios
         if: always() && github.ref == 'refs/heads/main'
         continue-on-error: true

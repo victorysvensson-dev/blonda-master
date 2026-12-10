@@ -158,7 +158,7 @@
         b.appendChild(n); b.appendChild(i); b.appendChild(x);
         r = { b, n, i, t }; listRader.set(t.id, r);
         x.onclick = (e) => { e.stopPropagation(); taBort(r.t); };
-        b.onclick = () => valj(r.t);
+        b.onclick = () => { S.klickadLat = true; if (r.t === S.cur && kompakt()) { S.klickadLat = false; sattFlik("mitt"); } valj(r.t); };
       }
       r.t = t;
       const b = r.b, klass = "lat" + (t === S.cur ? " on" : "") + (t.err ? " fel" : "");
@@ -181,7 +181,9 @@
   function valj(t) {
     if (t === S.cur && (t.ok || t.laddar)) return;
     if (S.cur) S.cur.ok = false;
+    const forsta = !S.cur;
     S.cur = t; S.full = null; S.loop = null; S.m = null; S.vald = 0; S.autoPagar = false; S.angra = null;
+    if (S.klickadLat || forsta) { S.klickadLat = false; if (kompakt()) sattFlik("mitt"); }
     V.zoom = 1; V.x0 = 0; $("#vzoom").textContent = "ZOOM 100 %";
     t.laddar = true; t.err = null; t.ok = false;
     Bridge.send({ t: "load", id: t.id });
@@ -996,6 +998,7 @@
     $("#tid").innerHTML = "";
     $("#tid").append(tidTxt(t && t.ok && v ? v[MV.LAGE] / t.fs : 0, true) + " ", el("i", "", "/ " + (t && t.ok ? tidTxt(t.n / t.fs) : "0:00")));
     $("#app").classList.toggle("spelar", !!(v && v[MV.SPELAR]));
+    $("#fnu").textContent = v && v[MV.SPELAR] && v[MV.KORT] > -99 ? v[MV.KORT].toFixed(1) + " LUFS" : S.full && S.full.state === "done" ? S.full.lufs.toFixed(1) + " LUFS" : "";
     document.querySelectorAll("#kedja .gr").forEach((gr) => { const db = v ? v[MV.GR + Number(gr.dataset.plats)] : 0; gr.firstChild.style.width = klamp((Math.abs(db) / 12) * 100, 0, 100) + "%"; });
   }
 
@@ -1056,6 +1059,16 @@
   $("#exp").onclick = () => { if (!S.cur || !S.cur.ok || S.exporterar) return; S.exporterar = true; S.expP = 0; Bridge.send({ t: "export", bits: S.bits }); ritaAllt(); };
   function sattTema(t) { document.documentElement.dataset.tema = t; S.spar.tema = t; prickar($("#ver"), "MASTER " + S.version); }
   $("#tema").onclick = () => { sattTema(document.documentElement.dataset.tema === "mork" ? "ljus" : "mork"); spara(); };
+  // ---------------------------------------------------------------------------------------- flikarna (kompakt l\u00e4ge)
+  // P\u00e5 telefon och utf\u00e4lld iPhone Duo visas en vy i taget. Play och ljudstyrkan finns alltid i flikraden.
+  function sattFlik(f) {
+    document.documentElement.dataset.flik = f;
+    document.querySelectorAll("#flikar button[data-flik]").forEach((b) => b.classList.toggle("on", b.dataset.flik === f));
+  }
+  document.querySelectorAll("#flikar button[data-flik]").forEach((b) => (b.onclick = () => sattFlik(b.dataset.flik)));
+  $("#play2").onclick = () => $("#play").click();
+  const kompakt = () => window.matchMedia("(max-width: 1000px)").matches;
+  sattFlik(kompakt() ? "lat" : "mitt");
   // webbl\u00e4sarens egen h\u00f6gerklicksmeny (Reload, Back ...) h\u00f6r inte hemma i ett ljudprogram
   document.addEventListener("contextmenu", (e) => { if (!e.target.closest("input, textarea")) e.preventDefault(); });
   document.addEventListener("keydown", (e) => {

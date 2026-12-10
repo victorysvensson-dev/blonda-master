@@ -26,6 +26,8 @@ const Bridge = (() => {
       let lay = "";
       try { const a = document.querySelector("#app").getBoundingClientRect(), h = document.querySelector("header").getBoundingClientRect(); lay = "win " + innerWidth + "x" + innerHeight + " app " + Math.round(a.left) + "," + Math.round(a.top) + " " + Math.round(a.width) + "x" + Math.round(a.height) + " header " + Math.round(h.width) + "x" + Math.round(h.height) + " flikar " + (getComputedStyle(document.querySelector("#flikar")).display !== "none" ? 1 : 0) + " dpr " + devicePixelRatio + " vis " + document.visibilityState; } catch (e) { lay = "fel " + e; }
       be.emitEvent("master", { t: "hello", lay });
+      // en stund senare: var sidan faktiskt hamnade n\u00e4r s\u00e4kerhetsmarginalerna (notch, hemstreck) har kommit p\u00e5 plats
+      setTimeout(() => { try { const a = document.querySelector("#app").getBoundingClientRect(), f = document.querySelector("#flikar").getBoundingClientRect(); be.emitEvent("master", { t: "lay", lay: "win " + innerWidth + "x" + innerHeight + " app " + Math.round(a.left) + "," + Math.round(a.top) + " " + Math.round(a.width) + "x" + Math.round(a.height) + " flikrad " + Math.round(f.top) + ".." + Math.round(f.bottom) }); } catch (e) {} }, 6000);
     }, addFiles() {} };
   }
 

@@ -374,6 +374,7 @@ private:
     // ---------------------------------------------------------------- från gränssnittet
     void franGranssnittet(const juce::var& m) {
         const auto t = m["t"].toString();
+        if (t == "lay") { if (gTestUi) { printf("LAY   %s\n", m["lay"].toString().toRawUTF8()); fflush(stdout); } return; }
         if (t == "hello") {
             redo = true;
             auto o = medd("init");

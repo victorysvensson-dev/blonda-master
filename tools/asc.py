@@ -29,12 +29,23 @@ def tok():
                       nyckel(), algorithm="ES256", headers={"kid": os.environ["K"], "typ": "JWT"})
 
 
-def api(metod, vag, kropp=None):
+def api1(metod, vag, kropp=None):
     r = requests.request(metod, "https://api.appstoreconnect.apple.com" + vag,
                          headers={"Authorization": "Bearer " + tok(), "Content-Type": "application/json"},
-                         data=json.dumps(kropp) if kropp else None, timeout=60)
+                         data=json.dumps(kropp) if kropp else None, timeout=120)
     return r.status_code, (r.json() if r.content else {})
 
+
+
+def api(metod, vag, kropp=None):
+    # Apples API svarar inte alltid i tid. Läsningar och borttagningar görs om; skapanden (POST) görs inte om här,
+    # eftersom ett skapande kan ha gått fram fast svaret uteblev - då görs hela steget om efter en städning.
+    for forsok in range(4):
+        try:
+            return api1(metod, vag, kropp)
+        except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as e:
+            if metod == "POST" or forsok == 3: raise
+            print("Apple svarade inte (%s), nytt försök" % type(e).__name__, flush=True); time.sleep(10 * (forsok + 1))
 
 def paket_id(ident, skapa=False):
     s, j = api("GET", "/v1/bundleIds?filter[identifier]=" + ident + "&limit=200")

@@ -388,7 +388,11 @@ jobs:
         if: steps.nyckel.outputs.finns == '1'
         run: |
           S="$RUNNER_TEMP/sign"
-          python3 tools/asc.py setup "$S" $PAKET ios
+          for forsok in 1 2 3; do
+            python3 tools/asc.py setup "$S" $PAKET ios && break
+            echo "signeringen gick inte (försök $forsok), städar och försöker igen"; python3 tools/asc.py cleanup "$S" || true; rm -rf "$S"; sleep 45
+            [ $forsok = 3 ] && exit 1
+          done
           openssl x509 -inform der -in "$S/app.der" -out "$S/app.pem"
           openssl pkcs12 -export -legacy -inkey "$S/app.key" -in "$S/app.pem" -out "$S/app.p12" -passout pass:ci 2>/dev/null \
             || openssl pkcs12 -export -inkey "$S/app.key" -in "$S/app.pem" -out "$S/app.p12" -passout pass:ci

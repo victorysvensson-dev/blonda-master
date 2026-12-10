@@ -7,6 +7,10 @@ Steg ett (den här versionen) är fristående: man lägger in egna ljudfiler. Po
 Steg två blir synken: inskickade låtar och demos listas i programmet, och mastern sparas som en egen version
 bredvid originalet (originalet skrivs aldrig över), för admin och editors.
 
+## 0.9.2
+- iPhone och iPad: + (ADD) öppnar nu filväljaren. Den visades från ett eget fönster som nyare iOS aldrig tar fram, så ingenting hände. Nu visas den från appens fönster. Samma rättning för att spara mastern.
+- Bygget öppnar filväljaren i iPhone Duo-simulatorn och tar en bild, så att det syns att den kommer upp.
+
 ## 0.9.1
 - iPhone Duo: appen byggs nu med iOS 27.1-verktygen (Xcode 27.1). Med äldre verktyg visar Duon appen som en mindre ruta mitt på skärmen; nu fyller den både inner- och ytterskärmen. Bygget vägrar ladda upp om verktygen är äldre.
 - Uppladdningen till TestFlight görs om av sig själv om Apple inte svarar i tid.

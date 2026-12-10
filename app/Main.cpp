@@ -15,6 +15,14 @@
 
 static bool gTestLjud = false;   // --test-audio
 static bool gUiOk = false;       // gränssnittet har hört av sig
+// iOS: filväljaren måste visas från appens eget fönster. Utan förälder skapar JUCE ett eget fönster för den, och
+// det fönstret visas inte på nyare iOS - då händer ingenting när man trycker på ADD.
+#if JUCE_IOS
+ #define VALJARE_I(komp) , true, false, (komp)
+#else
+ #define VALJARE_I(komp)
+#endif
+static bool gTestValj = false;   // --test-valj (med --test-ui): öppnar filväljaren efter en stund, så att bygget kan ta en bild av den
 static bool gTestUi = false;     // --test-ui: avslutar med 0 när gränssnittet har startat (används för att prova sandlådan)
 static bool gIngenVakt = false;  // --no-watchdog: bara för att visa att självtestet faller utan vakten
 #if JUCE_IOS
@@ -386,6 +394,10 @@ private:
             skicka(o.get());
             if (startFel.isNotEmpty()) fel("The audio output could not be opened: " + startFel);
             skickaUtgangar();
+            if (gTestUi && gTestValj && !gUiOk) {
+                juce::Component::SafePointer<Huvud> h(this);
+                juce::Timer::callAfterDelay(7000, [h] { if (h == nullptr) return; juce::DynamicObject::Ptr o = new juce::DynamicObject(); o->setProperty("t", "add"); h->franGranssnittet(juce::var(o.get())); printf("VALJ  filvaljaren begard\n"); fflush(stdout); });
+            }
             if (gTestUi) {
                 gUiOk = true;
                 printf("OK    granssnittet startade (utgang: %s) %s | komponent %dx%d, fonster %s\n", utgangNu().toRawUTF8(), m["lay"].toString().toRawUTF8(), getWidth(), getHeight(),
@@ -412,7 +424,7 @@ private:
             }
             if (!vidStart.isEmpty()) { laggTill(vidStart); vidStart.clear(); }
         } else if (t == "add") {
-            valjare = std::make_unique<juce::FileChooser>("Add audio files", juce::File(), "*.wav;*.wave;*.aif;*.aiff;*.aifc;*.flac;*.mp3;*.m4a;*.caf");
+            valjare = std::make_unique<juce::FileChooser>("Add audio files", juce::File(), "*.wav;*.wave;*.aif;*.aiff;*.aifc;*.flac;*.mp3;*.m4a;*.caf" VALJARE_I(this));
             valjare->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::canSelectMultipleItems,
                                  [this](const juce::FileChooser& fc) { juce::StringArray s; for (const auto& f : fc.getResults()) s.add(f.getFullPathName()); laggTill(s); });
         } else if (t == "load") las_in(m["id"].toString());
@@ -612,7 +624,7 @@ private:
         exporteraTill(mapp.getChildFile(kalla.getFileNameWithoutExtension() + "_MASTER.wav"), bits, true);
        #else
         const auto forslag = kalla.getParentDirectory().getChildFile(kalla.getFileNameWithoutExtension() + "_MASTER.wav");
-        valjare = std::make_unique<juce::FileChooser>("Export the master", forslag, "*.wav");
+        valjare = std::make_unique<juce::FileChooser>("Export the master", forslag, "*.wav" VALJARE_I(this));
         valjare->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting,
                              [this, bits](const juce::FileChooser& fc) {
             const auto mal = fc.getResult();
@@ -647,7 +659,7 @@ private:
                     jag->analysOm = 3;   // analysen avbröts av exporten: kör den igen
                 };
                 if (!sedanValj) { klart(); return; }
-                jag->valjare = std::make_unique<juce::FileChooser>("Save the master", mal, "*.wav");
+                jag->valjare = std::make_unique<juce::FileChooser>("Save the master", mal, "*.wav" VALJARE_I(jag.getComponent()));
                 jag->valjare->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles, [jag, mal, klart](const juce::FileChooser& fc) {
                     const bool sparad = !fc.getURLResults().isEmpty();
                     mal.deleteFile();
@@ -881,7 +893,7 @@ private:
             return;
         }
         const auto start = lista->empty() ? juce::File() : lista->front().fil.getParentDirectory();
-        valjare = std::make_unique<juce::FileChooser>("Choose a folder for the masters", start);
+        valjare = std::make_unique<juce::FileChooser>("Choose a folder for the masters", start, juce::String() VALJARE_I(this));
         valjare->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories, [this, lista, kor](const juce::FileChooser& fc) {
             const auto mapp = fc.getResult();
             if (mapp == juce::File() || !mapp.isDirectory() || lista->empty()) { batchSkicka({}, "klar", [](juce::DynamicObject& o) { o.setProperty("antal", 0); o.setProperty("avbrutet", true); }); return; }
@@ -935,7 +947,7 @@ public:
         if (rad.contains("--test-drop")) { setApplicationReturnValue(masterSlappSjalvtest()); quit(); return; }
        #endif
         gTestLjud = rad.contains("--test-audio");
-        gTestUi = rad.contains("--test-ui");
+        gTestUi = rad.contains("--test-ui"); gTestValj = rad.contains("--test-valj");
         if (gTestUi) juce::Timer::callAfterDelay(60000, [] { if (gUiOk) return; printf("FEL   granssnittet startade inte inom 60 s\n"); fflush(stdout); juce::JUCEApplication::getInstance()->setApplicationReturnValue(1); juce::JUCEApplication::quit(); });
         gIngenVakt = rad.contains("--no-watchdog");
         fonster = std::make_unique<Fonster>(); oppna(rad);

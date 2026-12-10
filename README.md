@@ -7,6 +7,10 @@ Steg ett (den här versionen) är fristående: man lägger in egna ljudfiler. Po
 Steg två blir synken: inskickade låtar och demos listas i programmet, och mastern sparas som en egen version
 bredvid originalet (originalet skrivs aldrig över), för admin och editors.
 
+## 0.9.1
+- iPhone Duo: appen byggs nu med iOS 27.1-verktygen (Xcode 27.1). Med äldre verktyg visar Duon appen som en mindre ruta mitt på skärmen; nu fyller den både inner- och ytterskärmen. Bygget vägrar ladda upp om verktygen är äldre.
+- Uppladdningen till TestFlight görs om av sig själv om Apple inte svarar i tid.
+
 ## 0.9.0
 - iPhone och iPhone Duo: appen finns nu för telefon också, i helskärm (ingen delad skärm), på höjden och på tvären.
 - Kompakt läge under 1000 punkters bredd: en vy i taget med flikarna TRACKS, MASTER och METERS längst ner. Play och ljudstyrkan finns alltid i flikraden. Utfälld Duo på tvären visar mastern och mätarna bredvid varandra.

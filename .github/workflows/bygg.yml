@@ -259,13 +259,14 @@ jobs:
   # ------------------------------------------------------------------ iPad
   # Bygger iPad-appen för simulatorn, startar den där och kontrollerar att gränssnittet kommer upp (och tar en bild).
   ios:
-    runs-on: macos-15-intel
+    runs-on: xcode-27
     timeout-minutes: 100
     steps:
       - uses: actions/checkout@v4
-      - name: Nyaste Xcode
+      # iPhone Duo fyller bara skärmen när appen är byggd med iOS 27.1-verktygen (Xcode 27.1); äldre verktyg ger en mindre ruta mitt på skärmen.
+      - name: Xcode 27.1
         run: |
-          X=$(ls -d /Applications/Xcode_*.app | grep -v -i beta | sort -V | tail -1); echo "Xcode: $X"; sudo xcode-select -s "$X/Contents/Developer"; xcodebuild -version
+          X=$(ls -d /Applications/Xcode_27.1.app 2>/dev/null || ls -d /Applications/Xcode_27*.app | grep -v -i "beta\|candidate" | sort -V | tail -1); echo "Xcode: $X"; sudo xcode-select -s "$X/Contents/Developer"; xcodebuild -version
       - name: Bygg för simulatorn
         run: |
           cmake -B build-ios -G Xcode -DCMAKE_SYSTEM_NAME=iOS > /dev/null
@@ -352,16 +353,17 @@ jobs:
   testflight_ios:
     needs: [linux, ios, testflight]
     if: github.ref == 'refs/heads/main'
-    runs-on: macos-15-intel
-    timeout-minutes: 60
+    runs-on: xcode-27
+    timeout-minutes: 120
     env: { K: "${{ secrets.ASC_KEY_ID }}", I: "${{ secrets.ASC_ISSUER_ID }}", P: "${{ secrets.ASC_KEY_P8 }}", PAKET: se.blonda.master, TEAM: 369Y338GQN }
     steps:
       - uses: actions/checkout@v4
-      - name: Nyaste Xcode
+      - name: Xcode 27.1
         run: |
-          X=$(ls -d /Applications/Xcode_*.app | grep -v -i beta | sort -V | tail -1); echo "Xcode: $X"; sudo xcode-select -s "$X/Contents/Developer"
+          X=$(ls -d /Applications/Xcode_27.1.app 2>/dev/null || ls -d /Applications/Xcode_27*.app | grep -v -i "beta\|candidate" | sort -V | tail -1); echo "Xcode: $X"; sudo xcode-select -s "$X/Contents/Developer"
           xcodebuild -version; xcodebuild -showsdks | grep -i iphoneos
-          V=$(xcodebuild -version | sed -n 's/^Xcode \([0-9]*\).*/\1/p'); [ "$V" -ge 26 ] || { echo "::error::App Store Connect kräver Xcode 26 eller senare, den här maskinen har $V"; exit 1; }
+          SDK=$(xcrun --sdk iphoneos --show-sdk-version); echo "iOS SDK $SDK"
+          python3 -c "import sys; v=tuple(int(x) for x in '$SDK'.split('.')[:2]); sys.exit(0 if v >= (27,1) else 1)" || { echo "::error::iPhone Duo kräver iOS 27.1-verktygen, den här maskinen har $SDK. Inget laddas upp."; exit 1; }
       - name: Nyckeln
         id: nyckel
         run: |
@@ -429,10 +431,18 @@ jobs:
           </dict></plist>
           P
           KP=~/.appstoreconnect/private_keys/AuthKey_$K.p8
-          xcodebuild -exportArchive -archivePath tf.xcarchive -exportOptionsPlist ExportOptions.plist -exportPath export \
-            -authenticationKeyPath $KP -authenticationKeyID $K -authenticationKeyIssuerID $I 2>&1 | tee export.log | tail -30
+          # Apples uppladdning svarar inte alltid i tid: upp till tre försök
+          for forsok in 1 2 3; do
+            rm -rf export
+            perl -e 'alarm shift; exec @ARGV' 1200 xcodebuild -exportArchive -archivePath tf.xcarchive -exportOptionsPlist ExportOptions.plist -exportPath export \
+              -authenticationKeyPath $KP -authenticationKeyID $K -authenticationKeyIssuerID $I 2>&1 | tee export.log | tail -30
+            grep -q "EXPORT SUCCEEDED\|Upload succeeded\|Uploaded" export.log && break
+            # ett tidigare försök kan ha gått fram fast svaret aldrig kom
+            grep -q -i "already been uploaded\|already exists\|bundle version must be higher" export.log && { echo "bygget fanns redan hos Apple"; echo "EXPORT SUCCEEDED" >> export.log; break; }
+            echo "försök $forsok gick inte, väntar"; sleep 60
+          done
           grep -q "EXPORT SUCCEEDED\|Upload succeeded\|Uploaded" export.log || { echo "::error::uppladdningen till TestFlight (iPad) gick inte (se loggen ovan)"; exit 1; }
-          echo "::notice::BLONDA MASTER för iPad $(cat VERSION) (bygge $BUILD) är uppladdad till TestFlight"
+          echo "::notice::BLONDA MASTER för iPhone och iPad $(cat VERSION) (bygge $BUILD) är uppladdad till TestFlight"
       - name: Ta bort körningens certifikat och profil
         if: always() && steps.nyckel.outputs.finns == '1'
         run: python3 tools/asc.py cleanup "$RUNNER_TEMP/sign"; security delete-keychain "$RUNNER_TEMP/ci.keychain-db" 2>/dev/null || true

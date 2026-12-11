@@ -267,7 +267,7 @@ jobs:
   # Bygger iPad-appen för simulatorn, startar den där och kontrollerar att gränssnittet kommer upp (och tar en bild).
   ios:
     runs-on: xcode-27
-    timeout-minutes: 100
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
       # iPhone Duo fyller bara skärmen när appen är byggd med iOS 27.1-verktygen (Xcode 27.1); äldre verktyg ger en mindre ruta mitt på skärmen.
@@ -284,13 +284,15 @@ jobs:
           tail -1 sim.log
           find build-ios dd -name "BLONDA MASTER.app" | head -3
       - name: Starta i iPad-simulatorn - gränssnittet ska komma upp
-        timeout-minutes: 45
+        timeout-minutes: 70
         run: |
           T() { perl -e 'alarm shift; exec @ARGV' "$@"; }
           APP=$(find build-ios dd -name "BLONDA MASTER.app" | head -1); echo "app: $APP"
           UDID=$(xcrun simctl list devices available -j | python3 -c "import json,sys;d=json.load(sys.stdin)['devices'];print(next(x['udid'] for k,v in sorted(d.items(), reverse=True) if 'iOS' in k for x in v if x['name'].startswith('iPad')))")
           xcrun simctl list devices available | grep "$UDID"
-          xcrun simctl boot $UDID; T 600 xcrun simctl bootstatus $UDID -b
+          # simulatorn startar ibland inte i tid på de här maskinerna: stäng av och försök igen, upp till tre gånger
+          starta() { for f in 1 2 3; do xcrun simctl boot $1 || true; T 420 xcrun simctl bootstatus $1 -b && return 0; echo "simulatorn kom inte igång (försök $f)"; T 120 xcrun simctl shutdown $1 || true; sleep 15; done; return 1; }
+          starta $UDID
           sleep 15
           T 240 xcrun simctl install $UDID "$APP"
           mkdir -p shots
@@ -312,7 +314,7 @@ jobs:
           T 120 xcrun simctl shutdown $UDID || true
           grep -a "^OK " ui.txt
       - name: Starta i iPhone-simulatorn (iPhone Duo om den finns) - helskärm och kompakt läge
-        timeout-minutes: 35
+        timeout-minutes: 60
         run: |
           T() { perl -e 'alarm shift; exec @ARGV' "$@"; }
           APP=$(find build-ios dd -name "BLONDA MASTER.app" | head -1)
@@ -325,7 +327,9 @@ jobs:
               return 0 if ('Duo' in n or 'Fold' in n) else 1 if 'Pro Max' in n else 2
           print(sorted(a, key=rang)[0]['udid'])")
           xcrun simctl list devices available | grep "$UDID"
-          xcrun simctl boot $UDID; T 600 xcrun simctl bootstatus $UDID -b
+          # simulatorn startar ibland inte i tid på de här maskinerna: stäng av och försök igen, upp till tre gånger
+          starta() { for f in 1 2 3; do xcrun simctl boot $1 || true; T 420 xcrun simctl bootstatus $1 -b && return 0; echo "simulatorn kom inte igång (försök $f)"; T 120 xcrun simctl shutdown $1 || true; sleep 15; done; return 1; }
+          starta $UDID
           sleep 15
           T 240 xcrun simctl install $UDID "$APP"
           for forsok in 1 2 3; do

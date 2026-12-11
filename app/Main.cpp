@@ -138,6 +138,9 @@ public:
                   .withKeepPageLoadedWhenBrowserIsHidden()
                   .withEventListener("master", [this](juce::var m) { franGranssnittet(m); })
                   .withResourceProvider([this](const juce::String& u) { return resurs(u); })) {
+       #if JUCE_IOS
+        importMapp().deleteRecursively();   // kopior från förra gången appen var igång
+       #endif
         format.registerBasicFormats();
         motor.forbered(48000);
         inL.resize(kIn); inR.resize(kIn); utL.resize(kUt); utR.resize(kUt);
@@ -396,6 +399,10 @@ private:
             skickaUtgangar();
             if (gTestUi && gTestValj && !gUiOk) {
                 juce::Component::SafePointer<Huvud> h(this);
+               #if JUCE_IOS
+                // samma väg som en fil vald i Filer tar: adress -> kopia i appens mapp -> låtlistan
+                juce::Timer::callAfterDelay(2500, [h] { if (h == nullptr) return; const auto f = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("prov in.wav"); f.replaceWithText("RIFFprov"); h->hamtaIn({ juce::URL(f) }); });
+               #endif
                 juce::Timer::callAfterDelay(7000, [h] { if (h == nullptr) return; juce::DynamicObject::Ptr o = new juce::DynamicObject(); o->setProperty("t", "add"); h->franGranssnittet(juce::var(o.get())); printf("VALJ  filvaljaren begard\n"); fflush(stdout); });
             }
             if (gTestUi) {
@@ -426,7 +433,13 @@ private:
         } else if (t == "add") {
             valjare = std::make_unique<juce::FileChooser>("Add audio files", juce::File(), "*.wav;*.wave;*.aif;*.aiff;*.aifc;*.flac;*.mp3;*.m4a;*.caf" VALJARE_I(this));
             valjare->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::canSelectMultipleItems,
-                                 [this](const juce::FileChooser& fc) { juce::StringArray s; for (const auto& f : fc.getResults()) s.add(f.getFullPathName()); laggTill(s); });
+                                 [this](const juce::FileChooser& fc) {
+               #if JUCE_IOS
+                hamtaIn(fc.getURLResults());
+               #else
+                juce::StringArray s; for (const auto& f : fc.getResults()) s.add(f.getFullPathName()); laggTill(s);
+               #endif
+            });
         } else if (t == "load") las_in(m["id"].toString());
         else if (t == "remove") {
             const auto id = m["id"].toString();
@@ -485,6 +498,37 @@ private:
         }
     }
 
+    // iOS: en fil som väljs i Filer ligger utanför appen och får bara läsas genom den adress väljaren lämnar
+    // (JUCE öppnar den med rätt behörighet i createInputStream). En vanlig sökväg går inte att läsa - då hände
+    // ingenting när man valt en låt. Därför kopieras de valda filerna in i appens egen mapp och läses därifrån.
+    static juce::File importMapp() { return juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("import"); }
+    void hamtaIn(const juce::Array<juce::URL>& adresser) {
+        if (adresser.isEmpty()) return;
+        juce::Component::SafePointer<Huvud> jag(this);
+        juce::Thread::launch([jag, adresser] {
+            juce::StringArray klara; int missade = 0;
+            const auto mapp = importMapp(); mapp.createDirectory();
+            for (const auto& u : adresser) {
+                auto namn = juce::URL::removeEscapeChars(u.getFileName());
+                if (namn.isEmpty()) namn = "track.wav";
+                const auto mal = mapp.getChildFile(namn);
+                bool ok = false;
+                if (auto in = u.createInputStream(juce::URL::InputStreamOptions(juce::URL::ParameterHandling::inAddress))) {
+                    mal.deleteFile();
+                    juce::FileOutputStream ut(mal);
+                    if (ut.openedOk()) { ut.writeFromInputStream(*in, -1); ut.flush(); ok = ut.getStatus().wasOk() && mal.getSize() > 0; }
+                }
+                if (ok) klara.add(mal.getFullPathName()); else { ++missade; mal.deleteFile(); }
+            }
+            juce::MessageManager::callAsync([jag, klara, missade] {
+                if (jag == nullptr) return;
+                if (missade > 0) jag->fel(klara.isEmpty() ? "Could not read the selected file. Try moving it to On My iPhone or iCloud Drive first."
+                                                          : juce::String(missade) + " of the selected files could not be read.");
+                if (gTestUi) { printf("IN    %d filer inlasta, %d missade\n", klara.size(), missade); fflush(stdout); }
+                jag->laggTill(klara);
+            });
+        });
+    }
     void laggTill(const juce::StringArray& vagar) {
         juce::Array<juce::var> lista;
         for (const auto& v : vagar) {
@@ -892,6 +936,17 @@ private:
             else kor(juce::File());
             return;
         }
+       #if JUCE_IOS
+        // iOS: en mapp som väljs i Filer går inte att skriva i med vanliga sökvägar. Mastrarna läggs i appens egen
+        // mapp, som syns i Filer under "På min iPhone/iPad" > BLONDA MASTER > Masters.
+        {
+            const auto mapp = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("Masters");
+            mapp.createDirectory();
+            if (lista->empty() || !mapp.isDirectory()) { batchSkicka({}, "klar", [](juce::DynamicObject& o) { o.setProperty("antal", 0); o.setProperty("avbrutet", true); }); return; }
+            kor(mapp);
+            return;
+        }
+       #endif
         const auto start = lista->empty() ? juce::File() : lista->front().fil.getParentDirectory();
         valjare = std::make_unique<juce::FileChooser>("Choose a folder for the masters", start, juce::String() VALJARE_I(this));
         valjare->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories, [this, lista, kor](const juce::FileChooser& fc) {

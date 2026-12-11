@@ -7,6 +7,11 @@ Steg ett (den här versionen) är fristående: man lägger in egna ljudfiler. Po
 Steg två blir synken: inskickade låtar och demos listas i programmet, och mastern sparas som en egen version
 bredvid originalet (originalet skrivs aldrig över), för admin och editors.
 
+## 0.9.3
+- iPhone och iPad: en låt som väljs i Filer läses nu in. Förut försökte appen läsa filen med en vanlig sökväg, vilket iOS inte tillåter för filer utanför appen, och då hände ingenting. Nu hämtas filen genom adressen som filväljaren lämnar och kopieras in i appen.
+- Går en vald fil inte att läsa visas ett meddelande i stället för att ingenting händer.
+- iPhone och iPad: batchexporten lägger mastrarna i appens mapp (Filer > På min iPhone/iPad > BLONDA MASTER > Masters) i stället för att fråga efter en mapp som inte går att skriva i.
+
 ## 0.9.2
 - iPhone och iPad: + (ADD) öppnar nu filväljaren. Den visades från ett eget fönster som nyare iOS aldrig tar fram, så ingenting hände. Nu visas den från appens fönster. Samma rättning för att spara mastern.
 - Bygget öppnar filväljaren i iPhone Duo-simulatorn och tar en bild, så att det syns att den kommer upp.

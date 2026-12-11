@@ -333,9 +333,10 @@ jobs:
           # filväljaren ska komma upp när man trycker på ADD (bild tas medan den är uppe)
           T 60 xcrun simctl terminate $UDID se.blonda.master || true; sleep 3
           (sleep 14; xcrun simctl io $UDID screenshot --display=1 shots/telefon_valj.png > /dev/null 2>&1 || true; sleep 4; xcrun simctl io $UDID screenshot --display=1 shots/telefon_valj2.png > /dev/null 2>&1 || true) &
-          T 60 xcrun simctl launch --console-pty $UDID se.blonda.master --test-ui --test-valj 2>&1 | grep -a "^OK \|^VALJ " || true
+          T 60 xcrun simctl launch --console-pty $UDID se.blonda.master --test-ui --test-valj 2>&1 | tee valj.txt | grep -a "^OK \|^VALJ \|^IN " || true
           wait
           T 60 xcrun simctl terminate $UDID se.blonda.master || true; sleep 3
+          grep -a -q "^IN    1 filer inlasta, 0 missade" valj.txt
           # en bild av det som syns när appen har hunnit starta
           xcrun simctl boot $UDID || true; T 300 xcrun simctl bootstatus $UDID -b || true
           T 240 xcrun simctl launch $UDID se.blonda.master || true

@@ -325,6 +325,29 @@ main > section { min-height: 0; min-width: 0; }
   #mat > #gon { flex: 1 1 0; min-height: 0; height: auto; }
   #korr { height: 24px; }
 }
+/* utfälld iPhone Duo på höjden (och andra höga, kompakta fönster): också här får allt plats utan att rulla.
+   Kedjan ligger i två rader, modulens bild tar den höjd som blir över och rattarna får högst två rader. */
+@media (min-width: 561px) and (max-width: 819px) and (min-height: 780px) {
+  main > #mitt { overflow: hidden; }
+  #vag { height: clamp(90px, 12vh, 120px); }
+  #transport { padding: 8px 14px; row-gap: 8px; }
+  #kedjehuvud { min-height: 36px; padding-top: 5px; padding-bottom: 5px; }
+  #kedja { grid-auto-rows: 60px; }
+  main > #mitt > #panel { flex: 1 1 0; min-height: 0; overflow: hidden; }
+  .ph { min-height: 38px; padding: 4px 14px; flex-wrap: nowrap; }
+  .ov { flex: 1 1 0; height: auto; min-height: 0; }
+  .grp { flex: 1 1 auto; min-width: 0; padding: 7px 4px 8px; }
+  .rattar.fa .grp { flex: 0 1 auto; padding: 8px 16px 9px; }
+  .rattar.fa .gk { gap: 14px; }
+  .ratt { min-width: 40px; }
+  .ratt svg, .rattar.fa .ratt svg { width: 36px; height: 36px; }
+  .ratt .rv { font-size: 9px; }
+  .gl { margin-bottom: 6px; }
+  #spek { height: 54px; }
+  main > #mat { overflow: hidden; }
+  #mat > * { flex: none; }
+  #mat > #gon { flex: 1 1 0; min-height: 0; height: auto; max-height: 300px; }
+}
 /* låg skärm (telefon på tvären): mindre huvud och flikrad */
 @media (max-width: 1000px) and (max-height: 500px) {
   #app { grid-template-rows: 38px minmax(0, 1fr) 46px; }

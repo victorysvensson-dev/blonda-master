@@ -381,23 +381,29 @@ with sync_playwright() as p:
             krav(True, f"sidoremsa ({namn}): mätaren rör sig när låten spelar")
             p2.evaluate("delete document.documentElement.dataset.testrand; __matRand()"); p2.wait_for_timeout(100)
             krav(p2.evaluate("!document.documentElement.dataset.rand && document.querySelector('#flikar').getBoundingClientRect().height < 80"), f"sidoremsa ({namn}): utan remsa ligger flikarna längst ner igen")
-        if namn.endswith("bred"):
-            # utfälld iPhone Duo på tvären: allt ska få plats utan att rulla, med varje sorts modul vald
+        if namn.endswith("bred") or namn.endswith("hog"):
+            # utfälld iPhone Duo, på tvären och på höjden: allt ska få plats utan att rulla, med varje sorts modul vald
+            bredd = namn.endswith("bred")
             p2.evaluate("document.documentElement.dataset.testrand = 84; __matRand()")
-            p2.set_viewport_size({"width": 951, "height": 635}); p2.wait_for_timeout(300)
+            p2.set_viewport_size({"width": 951, "height": 635} if bredd else {"width": 669, "height": 917}); p2.wait_for_timeout(300)
             MAT = """() => { const m = document.querySelector('#mitt'), a = document.querySelector('#mat'), o = document.querySelector('.ov'), ra = document.querySelector('.rattar');
               let krock = 0; if (ra) { const v = [...ra.querySelectorAll('.rv')].map(e => e.getBoundingClientRect()).sort((x, y) => x.left - y.left); for (let k = 1; k < v.length; k++) if (v[k].left < v[k-1].right - 0.5 && Math.abs(v[k].top - v[k-1].top) < 4) krock++; }
               return { namn: document.querySelector('.ph .t').textContent, rull: Math.max(m.scrollHeight - m.clientHeight, a.scrollHeight - a.clientHeight, ra ? ra.scrollWidth - ra.clientWidth : 0), ov: o ? Math.round(o.getBoundingClientRect().height) : 0, krock, gon: Math.round(document.querySelector('#gon').getBoundingClientRect().height) }; }"""
             illa = []
             for i in range(p2.locator("#kedja .pl8:not(.ny)").count()):
                 p2.locator("#kedja .pl8:not(.ny)").nth(i).click(); p2.wait_for_timeout(150); r = p2.evaluate(MAT)
-                if r["rull"] > 0 or r["krock"] or r["ov"] < 120 or r["gon"] < 90: illa.append(r)
+                if r["rull"] > 0 or r["krock"] or r["ov"] < 120 or (bredd and r["gon"] < 90): illa.append(r)
             for typ in ("CLIPPER", "MULTIBAND", "SATURATOR", "DYNAMIC EQ", "DE-ESSER"):
                 p2.locator("#kedja .pl8.ny").first.click(); p2.wait_for_timeout(150)
                 p2.locator("#meny button", has_text=typ).first.click(); p2.wait_for_timeout(250); r = p2.evaluate(MAT)
-                if r["namn"] != typ or r["rull"] > 0 or r["krock"] or r["ov"] < 120 or r["gon"] < 90: illa.append(r)
+                if r["namn"] != typ or r["rull"] > 0 or r["krock"] or r["ov"] < 120 or (bredd and r["gon"] < 90): illa.append(r)
                 p2.locator(".ph button", has_text="REMOVE").click(); p2.wait_for_timeout(150)
-            krav(not illa, "utfälld Duo på tvären: allt får plats utan att rulla, för alla tio moduler" + ("" if not illa else f" {illa}"))
+            if not bredd:
+                p2.click("#flikar button[data-flik=mat]"); p2.wait_for_timeout(200)
+                r = p2.evaluate("(() => { const a = document.querySelector('#mat'); return { rull: a.scrollHeight - a.clientHeight, gon: Math.round(document.querySelector('#gon').getBoundingClientRect().height) }; })()")
+                if r["rull"] > 0 or r["gon"] < 150: illa.append(r)
+                p2.click("#flikar button[data-flik=mitt]"); p2.wait_for_timeout(150)
+            krav(not illa, f"utfälld Duo {'på tvären' if bredd else 'på höjden'}: allt får plats utan att rulla, för alla tio moduler" + ("" if not illa else f" {illa}"))
             p2.evaluate("delete document.documentElement.dataset.testrand; __matRand()")
         p2.screenshot(path=f"{UT}/kompakt_{w}x{h}.png"); c2.close()
     b.close()

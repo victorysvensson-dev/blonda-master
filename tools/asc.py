@@ -71,6 +71,14 @@ def certifikat(ut, namn, typ):
     s, j = api("POST", "/v1/certificates", {"data": {"type": "certificates", "attributes": {
         "certificateType": typ, "csrContent": open(f"{ut}/{namn}.csr").read()}}})
     if s >= 300:
+        if s == 409:   # alla platser upptagna: visa vilka certifikat som finns, så att det syns om gamla ligger kvar
+            try:
+                _, l = api("GET", "/v1/certificates?limit=200")
+                for c in l.get("data", []):
+                    at = c["attributes"]
+                    print("  finns: %s  %s  %s  går ut %s  serie %s" % (c["id"], at.get("certificateType"), at.get("displayName") or at.get("name"), at.get("expirationDate"), at.get("serialNumber")), flush=True)
+            except Exception as e:
+                print("  kunde inte lista certifikaten:", e, flush=True)
         sys.exit("certifikat %s: %s %s" % (typ, s, j.get("errors")))
     open(f"{ut}/{namn}.der", "wb").write(base64.b64decode(j["data"]["attributes"]["certificateContent"]))
     return j["data"]["id"]

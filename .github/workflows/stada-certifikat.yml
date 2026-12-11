@@ -1,0 +1,18 @@
+name: stada-certifikat
+# Körs bara för hand: återkallar namngivna certifikat som blivit kvar hos Apple efter ett avbrutet bygge.
+on:
+  workflow_dispatch:
+    inputs:
+      certifikat:
+        description: "id=början på utgångstiden, flera med mellanslag"
+        required: true
+jobs:
+  stada:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env: { K: "${{ secrets.ASC_KEY_ID }}", I: "${{ secrets.ASC_ISSUER_ID }}", P: "${{ secrets.ASC_KEY_P8 }}", CERT: "${{ inputs.certifikat }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          python3 -m pip install --break-system-packages -q pyjwt cryptography requests
+          python3 tools/asc.py revoke $CERT

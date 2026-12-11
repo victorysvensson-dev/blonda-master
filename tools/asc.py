@@ -128,3 +128,19 @@ elif cmd == "cleanup":
         print("tar bort profil", p["namn"], api("DELETE", "/v1/profiles/" + p["id"])[0])
     for c in ids.get("cert", []):
         print("återkallar certifikat", api("DELETE", "/v1/certificates/" + c)[0])
+
+elif cmd == "revoke":
+    # Återkallar namngivna certifikat som blivit kvar efter ett avbrutet bygge. Varje argument är id=början på
+    # utgångstiden (t.ex. MBWX33Y462=2027-12-10T22:24:04); stämmer inte tiden rörs certifikatet inte.
+    _, l = api("GET", "/v1/certificates?limit=200")
+    finns = {c["id"]: c["attributes"] for c in l.get("data", [])}
+    for arg in sys.argv[2:]:
+        cid, _, tid = arg.partition("=")
+        at = finns.get(cid)
+        if not at: print("finns inte (redan borta):", cid); continue
+        if not tid or not str(at.get("expirationDate", "")).startswith(tid):
+            print("RÖR INTE %s: utgångstiden %s stämmer inte med %s" % (cid, at.get("expirationDate"), tid)); continue
+        print("återkallar %s  %s  går ut %s:" % (cid, at.get("certificateType"), at.get("expirationDate")), api("DELETE", "/v1/certificates/" + cid)[0])
+    _, l = api("GET", "/v1/certificates?limit=200")
+    for c in l.get("data", []):
+        at = c["attributes"]; print("  kvar: %s  %s  %s  går ut %s" % (c["id"], at.get("certificateType"), at.get("displayName") or at.get("name"), at.get("expirationDate")))

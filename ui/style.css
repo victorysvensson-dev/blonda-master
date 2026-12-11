@@ -209,6 +209,7 @@ main > section { min-height: 0; min-width: 0; }
 #slapp.on { display: grid; }
 
 #flikar { display: none; }
+#fmat { display: none; }
 /* ------------------------------------------------------------------------------------------------ kompakt läge
    Telefon, utfälld iPhone Duo, smal iPad och smala fönster: en vy i taget med flikar längst ner, som en app i
    helskärm. Inget rullar på sidan; varje vy rullar för sig. Från 820 px bredd ligger mätarna bredvid mastern. */
@@ -323,3 +324,26 @@ main > section { min-height: 0; min-width: 0; }
 .baraios { display: none; }
 :root[data-ios] .baraios { display: inline; }
 :root[data-ios] .ejios { display: none; }
+
+/* ------------------------------------------------------------------------------------------------ sidoremsan (iPhone Duo)
+   Remsan vid kanten: högst upp visar systemet klocka och wifi (den delen lämnas fri), under det ligger appens
+   flikar, en nivåmätare, ljudstyrkan och play. Raden längst ner finns då inte. */
+:root[data-rand] #app { grid-template-columns: minmax(0, 1fr) var(--randw, 84px); grid-template-rows: auto minmax(0, 1fr); }
+:root[data-rand="h"] #app { right: 0; }
+:root[data-rand="v"] #app { left: 0; grid-template-columns: var(--randw, 84px) minmax(0, 1fr); }
+:root[data-rand] header { grid-row: 1; min-height: 46px; }
+:root[data-rand] main { grid-row: 2; }
+:root[data-rand="h"] header, :root[data-rand="h"] main { grid-column: 1; }
+:root[data-rand="v"] header, :root[data-rand="v"] main { grid-column: 2; }
+:root[data-rand] #flikar { grid-row: 1 / 3; flex-direction: column; align-items: center; gap: 8px; padding: 122px 7px 12px; border-top: 0; }
+:root[data-rand="h"] #flikar { grid-column: 2; border-left: 1px solid var(--line); }
+:root[data-rand="v"] #flikar { grid-column: 1; border-right: 1px solid var(--line); }
+:root[data-rand] #flikar button[data-flik] { width: 100%; height: 40px; padding: 0; border-radius: 12px; font-size: 9px; letter-spacing: .1em; flex: none; }
+:root[data-rand] #flikar .fj { display: none; }
+:root[data-rand] #fmat { display: flex; flex: 1 1 0; min-height: 0; gap: 5px; margin: 6px 0 2px; }
+:root[data-rand] #fmat i { position: relative; width: 9px; height: 100%; background: var(--line); border-radius: 2px; overflow: hidden; }
+:root[data-rand] #fmat b { position: absolute; left: 0; right: 0; bottom: 0; height: 0; background: var(--ink); }
+:root[data-rand] #fnu { margin: 0; white-space: normal; text-align: center; font-size: 9.5px; line-height: 1.5; min-height: 29px; max-width: 100%; }
+:root[data-rand] #play2 { width: 50px; height: 50px; flex: none; }
+:root[data-rand] #toast { bottom: 20px; }
+@media (max-height: 430px) { :root[data-rand] #flikar { padding-top: 112px; gap: 6px; } :root[data-rand] #fmat { visibility: hidden; } :root[data-rand] #flikar button[data-flik] { height: 34px; } }

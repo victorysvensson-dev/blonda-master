@@ -369,6 +369,18 @@ with sync_playwright() as p:
         krav(not any(ute) and sidan, f"kompakt ({namn}): inget hamnar utanför skärmen" + ("" if not any(ute) else ": " + " / ".join(ute)))
         krav(ensam, f"kompakt ({namn}): " + ("mastern och mätarna bredvid varandra" if bred else "en vy i taget"))
         krav(not l2, f"kompakt ({namn}): inga fel i konsolen" + ("" if not l2 else ": " + " | ".join(l2[:3])))
+        if namn.startswith("hopfalld") or namn.endswith("bred"):
+            # iPhone Duos sidoremsa: flikar, mätare och play flyttar dit, raden längst ner försvinner
+            p2.evaluate("document.documentElement.dataset.testrand = 84; __matRand()"); p2.wait_for_timeout(200)
+            r = p2.evaluate("""() => { const f = document.querySelector('#flikar').getBoundingClientRect(), m = document.querySelector('main').getBoundingClientRect(), k = document.querySelector('#flikar button[data-flik]').getBoundingClientRect(), pl = document.querySelector('#play2').getBoundingClientRect();
+                return { rand: document.documentElement.dataset.rand, fw: Math.round(f.width), fh: Math.round(f.height), fr: Math.round(f.right), mr: Math.round(m.right), mb: Math.round(m.bottom), ktop: Math.round(k.top), plb: Math.round(pl.bottom), mat: getComputedStyle(document.querySelector('#fmat')).display }; }""")
+            krav(r["rand"] == "h" and r["fw"] == 84 and r["fr"] == w and r["fh"] == h and r["mr"] == w - 84 and r["mb"] == h, f"sidoremsa ({namn}): flikarna ligger i remsan och innehållet får hela höjden" + f" {r}")
+            krav(r["ktop"] >= 118 and r["plb"] <= h and r["mat"] != "none", f"sidoremsa ({namn}): klockans plats lämnas fri, mätare och play syns")
+            p2.click("#play2"); p2.wait_for_function("document.querySelector('#app').classList.contains('spelar')", timeout=10000)
+            p2.wait_for_function("parseFloat(document.querySelector('#fmat b').style.height) > 0", timeout=10000); p2.click("#play2")
+            krav(True, f"sidoremsa ({namn}): mätaren rör sig när låten spelar")
+            p2.evaluate("delete document.documentElement.dataset.testrand; __matRand()"); p2.wait_for_timeout(100)
+            krav(p2.evaluate("!document.documentElement.dataset.rand && document.querySelector('#flikar').getBoundingClientRect().height < 80"), f"sidoremsa ({namn}): utan remsa ligger flikarna längst ner igen")
         p2.screenshot(path=f"{UT}/kompakt_{w}x{h}.png"); c2.close()
     b.close()
 

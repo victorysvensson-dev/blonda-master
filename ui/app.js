@@ -998,6 +998,8 @@
     $("#tid").innerHTML = "";
     $("#tid").append(tidTxt(t && t.ok && v ? v[MV.LAGE] / t.fs : 0, true) + " ", el("i", "", "/ " + (t && t.ok ? tidTxt(t.n / t.fs) : "0:00")));
     $("#app").classList.toggle("spelar", !!(v && v[MV.SPELAR]));
+    { const st = document.querySelectorAll("#fmat b"), niva = (db) => Math.max(0, Math.min(100, ((db > TYST ? db : -60) + 48) / 48 * 100));
+      if (st.length === 2) { st[0].style.height = niva(v ? v[MV.PKL] : TYST) + "%"; st[1].style.height = niva(v ? v[MV.PKR] : TYST) + "%"; } }
     $("#fnu").textContent = v && v[MV.SPELAR] && v[MV.KORT] > -99 ? v[MV.KORT].toFixed(1) + " LUFS" : S.full && S.full.state === "done" ? S.full.lufs.toFixed(1) + " LUFS" : "";
     document.querySelectorAll("#kedja .gr").forEach((gr) => { const db = v ? v[MV.GR + Number(gr.dataset.plats)] : 0; gr.firstChild.style.width = klamp((Math.abs(db) / 12) * 100, 0, 100) + "%"; });
   }
@@ -1069,6 +1071,27 @@
   $("#play2").onclick = () => $("#play").click();
   const kompakt = () => window.matchMedia("(max-width: 1000px)").matches;
   sattFlik(kompakt() ? "lat" : "mitt");
+  // ---------------------------------------------------------------------------------------- sidoremsan (iPhone Duo)
+  // iPhone Duo har en remsa l\u00e4ngs ena kanten d\u00e4r systemet visar klocka och wifi h\u00f6gst upp. Resten av remsan
+  // \u00e4r till f\u00f6r appens reglage (Apple l\u00e4gger sina egna flikar d\u00e4r). N\u00e4r remsan finns flyttar flikarna, m\u00e4taren och
+  // play dit, och raden l\u00e4ngst ner f\u00f6rsvinner s\u00e5 att inneh\u00e5llet f\u00e5r hela h\u00f6jden.
+  function matRand() {
+    const rot = document.documentElement;
+    const d = document.createElement("div");
+    d.style.cssText = "position:fixed;visibility:hidden;padding:0 env(safe-area-inset-right,0px) 0 env(safe-area-inset-left,0px)";
+    document.body.append(d);
+    const c = getComputedStyle(d); let h = parseFloat(c.paddingRight) || 0, v = parseFloat(c.paddingLeft) || 0;
+    d.remove();
+    if (rot.dataset.testrand) { h = +rot.dataset.testrand; v = 0; }   // f\u00f6r proven: webbl\u00e4saren har ingen remsa
+    const sida = h >= 60 && h >= v ? "h" : v >= 60 ? "v" : "";
+    if (sida && kompakt()) { rot.dataset.rand = sida; rot.style.setProperty("--randw", (sida === "h" ? h : v) + "px"); }
+    else { delete rot.dataset.rand; rot.style.removeProperty("--randw"); }
+  }
+  matRand();
+  window.addEventListener("resize", matRand);
+  window.addEventListener("orientationchange", () => setTimeout(matRand, 300));
+  [300, 1200, 3000, 6000].forEach((ms) => setTimeout(matRand, ms));   // marginalerna kommer p\u00e5 plats en stund efter starten
+  window.__matRand = matRand;
   // webbl\u00e4sarens egen h\u00f6gerklicksmeny (Reload, Back ...) h\u00f6r inte hemma i ett ljudprogram
   document.addEventListener("contextmenu", (e) => { if (!e.target.closest("input, textarea")) e.preventDefault(); });
   document.addEventListener("keydown", (e) => {

@@ -196,7 +196,14 @@ jobs:
         if: steps.nyckel.outputs.finns == '1'
         run: |
           S="$RUNNER_TEMP/sign"
-          python3 tools/asc.py setup "$S" $PAKET
+          # Apple tillåter bara några få distributionscertifikat åt gången, och de andra apparnas byggen lånar också
+          # ett var medan de kör. Är alla upptagna (409) väntar vi och försöker igen.
+          for forsok in 1 2 3 4 5 6; do
+            python3 tools/asc.py setup "$S" $PAKET && break
+            echo "signeringen gick inte (försök $forsok), städar och väntar"; python3 tools/asc.py cleanup "$S" || true; rm -rf "$S"
+            [ $forsok = 6 ] && exit 1
+            sleep 150
+          done
           KC="$RUNNER_TEMP/ci.keychain-db"
           security create-keychain -p ci "$KC" && security set-keychain-settings -lut 3600 "$KC" && security unlock-keychain -p ci "$KC"
           for d in app pkg; do
@@ -389,10 +396,11 @@ jobs:
         if: steps.nyckel.outputs.finns == '1'
         run: |
           S="$RUNNER_TEMP/sign"
-          for forsok in 1 2 3; do
+          for forsok in 1 2 3 4 5 6; do
             python3 tools/asc.py setup "$S" $PAKET ios && break
-            echo "signeringen gick inte (försök $forsok), städar och försöker igen"; python3 tools/asc.py cleanup "$S" || true; rm -rf "$S"; sleep 45
-            [ $forsok = 3 ] && exit 1
+            echo "signeringen gick inte (försök $forsok), städar och väntar"; python3 tools/asc.py cleanup "$S" || true; rm -rf "$S"
+            [ $forsok = 6 ] && exit 1
+            sleep 150
           done
           openssl x509 -inform der -in "$S/app.der" -out "$S/app.pem"
           openssl pkcs12 -export -legacy -inkey "$S/app.key" -in "$S/app.pem" -out "$S/app.p12" -passout pass:ci 2>/dev/null \

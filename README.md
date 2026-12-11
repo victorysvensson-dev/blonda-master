@@ -7,6 +7,10 @@ Steg ett (den här versionen) är fristående: man lägger in egna ljudfiler. Po
 Steg två blir synken: inskickade låtar och demos listas i programmet, och mastern sparas som en egen version
 bredvid originalet (originalet skrivs aldrig över), för admin och editors.
 
+## 0.10.1
+- iPhone Duo: flikarna i sidoremsan börjar längre ner, så att de inte krockar med klockan och wifi-symbolen (det syntes i simulatorn).
+- Bygget väntar och försöker igen när Apples distributionscertifikat är upptagna av andra appars byggen.
+
 ## 0.10.0
 - iPhone Duo: remsan vid kanten (där systemet visar klocka och wifi högst upp) används nu av appen. Flikarna TRACKS, MASTER och METERS, en nivåmätare, ljudstyrkan och play ligger där, och raden längst ner är borta så att innehållet får hela höjden. Gäller både ytterskärmen och den utfällda skärmen. På telefoner utan remsa ligger flikarna kvar längst ner.
 

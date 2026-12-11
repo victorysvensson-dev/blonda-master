@@ -335,7 +335,7 @@ main > section { min-height: 0; min-width: 0; }
 :root[data-rand] main { grid-row: 2; }
 :root[data-rand="h"] header, :root[data-rand="h"] main { grid-column: 1; }
 :root[data-rand="v"] header, :root[data-rand="v"] main { grid-column: 2; }
-:root[data-rand] #flikar { grid-row: 1 / 3; flex-direction: column; align-items: center; gap: 8px; padding: 122px 7px 12px; border-top: 0; }
+:root[data-rand] #flikar { grid-row: 1 / 3; flex-direction: column; align-items: center; gap: 8px; padding: 164px 7px 12px; border-top: 0; }
 :root[data-rand="h"] #flikar { grid-column: 2; border-left: 1px solid var(--line); }
 :root[data-rand="v"] #flikar { grid-column: 1; border-right: 1px solid var(--line); }
 :root[data-rand] #flikar button[data-flik] { width: 100%; height: 40px; padding: 0; border-radius: 12px; font-size: 9px; letter-spacing: .1em; flex: none; }
@@ -346,4 +346,4 @@ main > section { min-height: 0; min-width: 0; }
 :root[data-rand] #fnu { margin: 0; white-space: normal; text-align: center; font-size: 9.5px; line-height: 1.5; min-height: 29px; max-width: 100%; }
 :root[data-rand] #play2 { width: 50px; height: 50px; flex: none; }
 :root[data-rand] #toast { bottom: 20px; }
-@media (max-height: 430px) { :root[data-rand] #flikar { padding-top: 112px; gap: 6px; } :root[data-rand] #fmat { visibility: hidden; } :root[data-rand] #flikar button[data-flik] { height: 34px; } }
+@media (max-height: 430px) { :root[data-rand] #flikar { padding-top: 160px; gap: 6px; } :root[data-rand] #fmat { visibility: hidden; } :root[data-rand] #flikar button[data-flik] { height: 34px; } }

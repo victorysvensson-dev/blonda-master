@@ -339,6 +339,20 @@ with sync_playwright() as p:
     pg.wait_for_function("!__master.S.batchPagar", timeout=120000)
     krav(pagick and bytt and rad1.evaluate("n => n.isConnected"), "man kan byta låt medan analysen pågår (raderna i listan byts inte ut)")
     krav(not logs, "inga fel eller varningar i konsolen" + ("" if not logs else ": " + " | ".join(logs[:6])))
+    # vågformen: välj vad som visas (bara mastern, bara originalet, båda) och visa den ensam över hela ytan
+    pg.wait_for_function("__master.S.full && __master.S.full.state === 'done'", timeout=60000)
+    def vagbild(): return pg.evaluate("(() => { const c = document.querySelector('#vag canvas'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let s = 0; for (let i = 0; i < d.length; i += 4) s = (s * 31 + d[i] + d[i + 1] * 3 + d[i + 2] * 7) % 1000000007; return s; })()")
+    bilder = {}
+    for v in ("b", "m", "o"):
+        pg.click(f"#vval button[data-v={v}]"); pg.wait_for_timeout(250); bilder[v] = vagbild()
+    krav(len(set(bilder.values())) == 3 and pg.evaluate("__master.S.spar.vagVisa") == "o", "vågformen: MASTER, ORIGINAL och BOTH ger tre olika bilder, och valet sparas")
+    pg.click("#vval button[data-v=b]")
+    fore = pg.evaluate("document.querySelector('#vag').getBoundingClientRect().height")
+    pg.click("#vfull"); pg.wait_for_timeout(300)
+    full = pg.evaluate("(() => { const v = document.querySelector('#vag').getBoundingClientRect(); return [v.width, v.height, innerWidth, innerHeight, getComputedStyle(document.querySelector('#kedja')).display]; })()")
+    krav(full[0] == full[2] and full[1] == full[3] and full[4] == "none", f"vågformen: FULL visar bara vågformen över hela fönstret {full}")
+    pg.keyboard.press("Escape"); pg.wait_for_timeout(300)
+    krav(pg.evaluate("document.querySelector('#vag').getBoundingClientRect().height") == fore and pg.evaluate("getComputedStyle(document.querySelector('#kedja')).display") != "none", "vågformen: Esc tar tillbaka den vanliga vyn")
     # kompakt läge: telefon, hopfälld och utfälld iPhone Duo. En vy i taget, flikar längst ner, inget utanför skärmen.
     for namn, w, h in (("hopfalld Duo", 466, 678), ("utfalld Duo, hog", 626, 890), ("utfalld Duo, bred", 890, 626), ("iPhone", 393, 852)):
         c2 = b.new_context(viewport={"width": w, "height": h}, device_scale_factor=2, has_touch=True)
@@ -375,6 +389,7 @@ with sync_playwright() as p:
             r = p2.evaluate("""() => { const f = document.querySelector('#flikar').getBoundingClientRect(), m = document.querySelector('main').getBoundingClientRect(), k = document.querySelector('#flikar button[data-flik]').getBoundingClientRect(), pl = document.querySelector('#play2').getBoundingClientRect();
                 return { rand: document.documentElement.dataset.rand, fw: Math.round(f.width), fh: Math.round(f.height), fr: Math.round(f.right), mr: Math.round(m.right), mb: Math.round(m.bottom), ktop: Math.round(k.top), plb: Math.round(pl.bottom), mat: getComputedStyle(document.querySelector('#fmat')).display }; }""")
             krav(r["rand"] == "h" and r["fw"] == 84 and r["fr"] == w and r["fh"] == h and r["mr"] == w - 84 and r["mb"] == h, f"sidoremsa ({namn}): flikarna ligger i remsan och innehållet får hela höjden" + f" {r}")
+            krav(p2.evaluate("getComputedStyle(document.querySelector('#exp2')).display") != "none", f"sidoremsa ({namn}): EXPORT finns i remsan")
             krav(r["ktop"] >= 160 and r["plb"] <= h and r["mat"] != "none", f"sidoremsa ({namn}): klockans plats lämnas fri, mätare och play syns")
             p2.click("#play2"); p2.wait_for_function("document.querySelector('#app').classList.contains('spelar')", timeout=10000)
             p2.wait_for_function("parseFloat(document.querySelector('#fmat b').style.height) > 0", timeout=10000); p2.click("#play2")

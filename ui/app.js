@@ -816,6 +816,9 @@
     if (V.zoom > 1 && S.m && S.m.v[MV.SPELAR] && !V.drar && (pos < v0 || pos > v0 + vb)) { V.x0 = pos - vb * 0.1; [v0, vb] = vagVy(); }
     const X = (andel) => ((andel - v0) / vb) * w;
     const ink = farg("--ink"), bg = farg("--bg"), mute = farg("--mute"), a = farg("--a"), line = farg("--line");
+    // vad som visas: bara mastern, bara originalet, eller b\u00e5da ovanp\u00e5 varandra (valet g\u00f6rs med knapparna uppe till v\u00e4nster)
+    const visa = S.spar.vagVisa === "m" || S.spar.vagVisa === "o" ? S.spar.vagVisa : "b";
+    $("#vval").hidden = !mp;
     // tre toner: det b\u00e5da har gemensamt, det mastern har ut\u00f6ver originalet, och det originalet hade som mastern tagit bort
     const fK = blanda(bg, ink, 0.45), fM = ink, fO = blanda(bg, ink, 0.2);
     // nivålinjer
@@ -832,8 +835,9 @@
     for (x = 0; x < w; x++) {
       const i = klamp(Math.floor((v0 + (x / w) * vb) * n), 0, n - 1), j = klamp(Math.floor((v0 + ((x + 1) / w) * vb) * n), i + 1, n);
       const [o1, o2] = kol(t.peaks, i, j);
-      if (!mp) { bit(fK, o1, Math.max(o1 + 1, o2)); continue; }
+      if (!mp || visa === "o") { bit(fK, o1, Math.max(o1 + 1, o2)); continue; }
       const [m1, m2] = kol(mp, i, j);
+      if (visa === "m") { bit(fK, m1, Math.max(m1 + 1, m2)); continue; }
       const k1 = Math.max(o1, m1), k2 = Math.max(k1 + 1, Math.min(o2, m2));
       bit(m1 < o1 ? fM : fO, Math.min(o1, m1), k1);   // \u00f6ver k\u00e4rnan
       bit(fK, k1, k2);
@@ -846,12 +850,21 @@
     const hor = S.refHor && S.ref && S.ref.state === "done" ? 2 : S.orig ? 1 : 0;
     g.font = TYP8; g.textBaseline = "middle";
     x = 10;
+    if (mp && visa === "b") { x = $("#vval").offsetWidth + 20; }
     const rad = (f, txt, aktiv) => { g.fillStyle = f; g.fillRect(x, 8, 8, 8); g.strokeStyle = mute; g.lineWidth = 0.5; g.strokeRect(x + 0.25, 8.25, 7.5, 7.5); g.fillStyle = aktiv ? ink : mute; g.fillText(txt, x + 13, 12.5); const tw = g.measureText(txt).width; if (aktiv) g.fillRect(x + 13, 18, tw, 1); x += 13 + tw + 16; };
-    if (mp) { rad(fM, "MASTER", hor === 0); rad(fO, "ORIGINAL", hor === 1); rad(fK, "BOTH", false); } else rad(fK, S.full && S.full.state === "run" ? "ORIGINAL  \u00b7  RENDERING THE MASTER \u2026" : "ORIGINAL", true);
+    if (mp) { if (visa === "b" && w - x > 330) { rad(fM, "MASTER ONLY", false); rad(fO, "ORIGINAL ONLY", false); rad(fK, "SHARED", false); } } else rad(fK, S.full && S.full.state === "run" ? "ORIGINAL  \u00b7  RENDERING THE MASTER \u2026" : "ORIGINAL", true);
     // tid i hörnet när man har zoomat in
     if (V.zoom > 1) { g.fillStyle = mute; g.textAlign = "left"; g.fillText(tidTxt((v0 * t.n) / t.fs) + " \u2013 " + tidTxt(((v0 + vb) * t.n) / t.fs), 10, h - 10); }
     // en smal översikt längst ner som visar var i låten vyn ligger
     if (V.zoom > 1) { g.fillStyle = line; g.fillRect(0, h - 3, w, 3); g.fillStyle = ink; g.fillRect(v0 * w, h - 3, Math.max(4, vb * w), 3); }
+  }
+  function vagKnappar() { const v = S.spar.vagVisa === "m" || S.spar.vagVisa === "o" ? S.spar.vagVisa : "b"; document.querySelectorAll("#vval button").forEach((b) => b.classList.toggle("on", b.dataset.v === v)); }
+  // bara v\u00e5gformen: allt annat g\u00f6ms och v\u00e5gformen f\u00e5r hela ytan (Esc eller CLOSE tar tillbaka)
+  function sattVagFull(pa) {
+    const rot = document.documentElement;
+    if (pa) { rot.dataset.vagfull = "1"; if (typeof sattFlik === "function") sattFlik("mitt"); } else delete rot.dataset.vagfull;
+    $("#vfull").textContent = pa ? "CLOSE" : "FULL";
+    requestAnimationFrame(() => { ritaVag(); requestAnimationFrame(ritaVag); });
   }
   function slappLoop() { if (!S.loop) return; S.loop = null; Bridge.send({ t: "loop", a: 0, b: 0 }); }
   // v\u00e5gformens h\u00f6jd: dra i kanten under den (dubbelklick = som fr\u00e5n b\u00f6rjan)
@@ -904,6 +917,10 @@
       $("#vzoom").textContent = "ZOOM " + Math.round(V.zoom * 100) + " %";
     }
     $("#vzoom").onclick = () => sattZoom(V.zoom >= 5.9 ? 1 : V.zoom < 2 ? 2 : V.zoom < 4 ? 4 : 6, null);
+    document.querySelectorAll("#vval button").forEach((b) => (b.onclick = () => { S.spar.vagVisa = b.dataset.v; spara(); vagKnappar(); ritaVag(); }));
+    $("#vfull").onclick = () => sattVagFull(!document.documentElement.dataset.vagfull);
+    $("#vplay").onclick = () => $("#play").click();
+    vagKnappar();
     $("#vamp").onclick = () => { V.amp = V.amp >= 4 ? 1 : V.amp * 2; $("#vamp").textContent = "AMP " + V.amp * 100 + " %"; };
   })();
 
@@ -1010,6 +1027,8 @@
     const t = S.cur, ok = !!(t && t.ok);
     $("#vag").classList.toggle("har", ok || !!(t && t.laddar));
     $("#play").disabled = !ok; $("#exp").disabled = !ok || !!S.exporterar || !!S.autoPagar;
+    $("#exp2").disabled = $("#exp").disabled; $("#exp2").textContent = S.exporterar ? Math.round((S.expP || 0) * 100) + " %" : "EXPORT";
+    $("#vplay").textContent = S.m && S.m.v[MV.SPELAR] ? "STOP" : "PLAY";
     const ti = $("#titel"); ti.textContent = ""; ti.title = t ? t.name : "";
     if (t) { ti.appendChild(el("span", "nu", "TRACK")); ti.appendChild(document.createTextNode(t.name)); }
     $("#fmt").textContent = ok ? (t.fs / 1000).toFixed(t.fs % 1000 ? 1 : 0) + " KHZ" + (t.bits ? " \u00b7 " + t.bits + (t.flyt ? " BIT FLOAT" : " BIT") : "") + (t.ch === 1 ? " \u00b7 MONO" : "") : "";
@@ -1071,6 +1090,7 @@
   }
   document.querySelectorAll("#flikar button[data-flik]").forEach((b) => (b.onclick = () => sattFlik(b.dataset.flik)));
   $("#play2").onclick = () => $("#play").click();
+  $("#exp2").onclick = () => $("#exp").click();
   const kompakt = () => window.matchMedia("(max-width: 1000px)").matches;
   sattFlik(kompakt() ? "lat" : "mitt");
   // ---------------------------------------------------------------------------------------- sidoremsan (iPhone Duo)
@@ -1098,6 +1118,7 @@
   document.addEventListener("contextmenu", (e) => { if (!e.target.closest("input, textarea")) e.preventDefault(); });
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && S.loop) { slappLoop(); return; }
+    if (e.key === "Escape" && document.documentElement.dataset.vagfull) { sattVagFull(false); return; }
     if (e.ctrlKey && e.altKey && e.shiftKey && e.code === "KeyR") { location.reload(); return; }   // f\u00f6r testerna: sidan laddas om, appen ska klara det
     if (e.target.closest("input, textarea")) return;
     if (e.code === "Space") { e.preventDefault(); spela(); }
@@ -1117,7 +1138,7 @@
   // ---------------------------------------------------------------------------------------- från bryggan
   Bridge.on.init = (m) => {
     S.version = m.version || ""; S.defs = m.defs; S.web = !!m.web;
-    try { const s = m.store ? JSON.parse(m.store) : null; if (s && typeof s === "object") { S.spar = Object.assign(S.spar, s); if (!S.spar.kedjor || typeof S.spar.kedjor !== "object") S.spar.kedjor = {}; if (!S.spar.presets || typeof S.spar.presets !== "object") S.spar.presets = {}; } } catch (e) { /* trasig sparfil: b\u00f6rja om */ }
+    try { const s = m.store ? JSON.parse(m.store) : null; if (s && typeof s === "object") { S.spar = Object.assign(S.spar, s); vagKnappar(); if (!S.spar.kedjor || typeof S.spar.kedjor !== "object") S.spar.kedjor = {}; if (!S.spar.presets || typeof S.spar.presets !== "object") S.spar.presets = {}; } } catch (e) { /* trasig sparfil: b\u00f6rja om */ }
     S.match = S.spar.match !== false; S.bits = S.spar.bits === 16 ? 16 : 24;
     if (typeof S.spar.vagh === "number") sattVagh(S.spar.vagh);
     if (typeof S.spar.latw === "number") sattLatw(S.spar.latw);
@@ -1155,7 +1176,7 @@
   Bridge.on.m = (m) => { S.m = m; histIn(); };
   Bridge.on.full = (m) => { if (!S.cur || m.id !== S.cur.id) return; S.full = m.state === "done" ? m : Object.assign({}, S.full || {}, { state: "run", p: m.p }); };
   Bridge.on.exp = (m) => {
-    if (m.state === "run") { S.expP = m.p; $("#exp").textContent = "EXPORTING " + Math.round(m.p * 100) + " %"; return; }
+    if (m.state === "run") { S.expP = m.p; $("#exp").textContent = "EXPORTING " + Math.round(m.p * 100) + " %"; $("#exp2").textContent = Math.round(m.p * 100) + " %"; return; }
     S.exporterar = false; ritaAllt();
     if (m.state === "done") toast("Exported " + m.namn + "  \u00b7  " + m.bits + " bit, " + m.fs / 1000 + " kHz  \u00b7  " + lu(m.lufs, "LUFS") + ", " + lu(m.tp, "dBTP"), 9000);
     else if (m.state === "fel") toast("Export failed: " + (m.fel || ""));   // "avbrutet" (man stängde spara-rutan) säger inget

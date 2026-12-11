@@ -68,6 +68,22 @@ main > section { min-height: 0; min-width: 0; }
 #vag { position: relative; }
 #vag canvas, #spek canvas { width: 100%; height: 100%; }
 #vag canvas { cursor: text; touch-action: none; }
+.vval { position: absolute; left: 8px; top: 6px; display: flex; gap: 4px; }
+.vval[hidden] { display: none; }
+.vval .kn { height: 20px; font-size: 8px; letter-spacing: .14em; padding: 0 8px; background: var(--bg); color: var(--mute); }
+.vval .kn.on { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+#vag:not(.har) .vval { display: none; }
+#vplay, #exp2 { display: none; }
+/* bara vågformen */
+:root[data-vagfull] header, :root[data-vagfull] main > #lat, :root[data-vagfull] main > #mat, :root[data-vagfull] #mitt > *:not(#vag) { display: none !important; }
+:root[data-vagfull] #app { grid-template-rows: minmax(0, 1fr); }
+:root[data-vagfull] main { grid-template-columns: minmax(0, 1fr) !important; grid-row: 1 !important; }
+:root[data-vagfull] main > #mitt { display: grid !important; grid-template-rows: minmax(0, 1fr); overflow: hidden; }
+:root[data-vagfull] #vag { height: auto !important; border-bottom: 0; }
+:root[data-vagfull] #vdrag { display: none; }
+:root[data-vagfull] #vplay { display: inline-flex; }
+:root[data-vagfull] .vkn { bottom: 16px; right: 14px; }
+:root[data-vagfull] .vval { top: 12px; left: 12px; }
 .vkn { position: absolute; right: 10px; bottom: 9px; display: flex; gap: 6px; }
 .vkn .kn { height: 20px; font-size: 8.5px; background: var(--bg); }
 #vag:not(.har) .vkn { display: none; }
@@ -320,7 +336,6 @@ main > section { min-height: 0; min-width: 0; }
   #dInt { height: 40px; margin: 6px 0 3px; }
   .rad { padding: 2px 0; }
   .rad.top { padding: 6px 14px; }
-  #staplar { height: 66px; }
   .tre > div { padding: 6px 0 6px 12px; }
   #mat > #gon { flex: 1 1 0; min-height: 0; height: auto; }
   #korr { height: 24px; }
@@ -404,4 +419,15 @@ main > section { min-height: 0; min-width: 0; }
 :root[data-rand] #fnu { margin: 0; white-space: normal; text-align: center; font-size: 9.5px; line-height: 1.5; min-height: 29px; max-width: 100%; }
 :root[data-rand] #play2 { width: 50px; height: 50px; flex: none; }
 :root[data-rand] #toast { bottom: 20px; }
+:root[data-rand] #exp2 { display: inline-flex; justify-content: center; width: 100%; height: 34px; padding: 0; border-radius: 12px; font-size: 9px; letter-spacing: .1em; flex: none; }
+/* innehållet går hela vägen ner (remsans knappar håller sig ovanför hemstrecket) */
+:root[data-rand] #app { bottom: 0; }
+:root[data-rand] #flikar { padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px)); }
+:root[data-rand][data-vagfull] #flikar { grid-row: 1; }
+:root[data-rand] main > #lat { padding-bottom: env(safe-area-inset-bottom, 0px); }
+@media (max-width: 819px) { :root[data-rand] main > #mat { padding-bottom: env(safe-area-inset-bottom, 0px); } }
+:root[data-rand][data-vagfull] #app { grid-template-rows: minmax(0, 1fr); }
+:root[data-vagfull]:not([data-rand]) #app { grid-template-rows: minmax(0, 1fr) auto; }
+:root[data-vagfull]:not([data-rand]) #flikar { min-height: 54px; }
+@media (max-width: 1000px) { .vval .kn { min-height: 24px; height: 24px; } .vkn .kn { min-height: 26px; height: 26px; } }
 @media (max-height: 430px) { :root[data-rand] #flikar { padding-top: 160px; gap: 6px; } :root[data-rand] #fmat { visibility: hidden; } :root[data-rand] #flikar button[data-flik] { height: 34px; } }

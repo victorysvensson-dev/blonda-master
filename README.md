@@ -7,6 +7,13 @@ Steg ett (den här versionen) är fristående: man lägger in egna ljudfiler. Po
 Steg två blir synken: inskickade låtar och demos listas i programmet, och mastern sparas som en egen version
 bredvid originalet (originalet skrivs aldrig över), för admin och editors.
 
+## 0.11.0
+- Vågformen: knapparna MASTER, ORIGINAL och BOTH uppe till vänster väljer vad som visas – bara mastern, bara originalet, eller båda ovanpå varandra som förut. Valet sparas.
+- Vågformen: FULL visar bara vågformen över hela ytan (CLOSE eller Esc tar tillbaka). PLAY finns kvar där.
+- iPhone Duo: innehållet går hela vägen ner till skärmens kant. Knapparna i sidoremsan håller sig ovanför hemstrecket.
+- iPhone Duo: EXPORT finns också i sidoremsan.
+- Utfällt läge: nivåstaplarna (M, S, L, R) har fått tillbaka sin höjd, så att skalan syns och staplarna inte ligger mot linjen under.
+
 ## 0.10.3
 - Utfälld iPhone Duo på höjden: också här får allt plats utan att rulla. Kedjan ligger i två rader, modulens bild tar den höjd som blir över och rattarna får högst två rader. Mätarvyn fyller höjden med en större stereobild. Kontrollerat för alla tio moduler.
 

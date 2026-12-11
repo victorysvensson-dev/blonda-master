@@ -677,7 +677,9 @@
       if (pa) { g.fillStyle = a; g.globalAlpha = 0.16; g.fillRect(kant[b], y, kant[b + 1] - kant[b], h - y); g.globalAlpha = 1; }
       g.strokeStyle = pa ? ink : line; g.lineWidth = pa ? 1.8 : 1; g.beginPath(); g.moveTo(kant[b] + 5, y); g.lineTo(kant[b + 1] - 5, y); g.stroke();
       g.fillStyle = pa ? ink : mute; g.textAlign = "center";
-      g.fillText(namn[b] + (pa ? "  " + thr.toFixed(0) + " dB" : "  \u00b7  DRAG DOWN TO COMPRESS"), mx, y + 12);
+      // den l\u00e5nga texten bara d\u00e4r bandet \u00e4r brett nog, annars krockar texterna i smala f\u00f6nster
+      const lang = namn[b] + "  \u00b7  DRAG DOWN TO COMPRESS";
+      g.fillText(pa ? namn[b] + "  " + thr.toFixed(0) + " dB" : g.measureText(lang).width < kant[b + 1] - kant[b] - 34 ? lang : namn[b], mx, y + 12);
       const gn = m.p[8 + b]; if (Math.abs(gn) > 0.05) g.fillText("LEVEL " + (gn > 0 ? "+" : "") + gn.toFixed(1) + " dB", mx, h - 12);
     }
     g.textAlign = "left"; g.lineWidth = 1.4; g.strokeStyle = ink;

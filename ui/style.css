@@ -290,6 +290,41 @@ main > section { min-height: 0; min-width: 0; }
   .grp { flex: 1 1 45%; }
   .ov { height: 200px; }
 }
+/* utfälld iPhone Duo på tvären (och andra breda, kompakta fönster): allt får plats utan att rulla. Vågformen och
+   kedjan är lägre, modulens bild tar den höjd som blir över, rattarna ligger på en rad, och stereobilden i
+   mätarspalten krymper efter höjden. */
+@media (min-width: 820px) and (max-width: 1000px) and (min-height: 500px) {
+  main > #mitt { overflow: hidden; }
+  #vag { height: clamp(72px, 14vh, 104px); }
+  #transport { padding: 6px 14px; row-gap: 6px; }
+  #transport .rund { width: 34px; height: 34px; }
+  #kedjehuvud { min-height: 34px; padding-top: 4px; padding-bottom: 4px; }
+  #kedjehuvud .kn, #transport .kn { min-height: 26px; }
+  #kedja { grid-auto-rows: 58px; }
+  main > #mitt > #panel { flex: 1 1 0; min-height: 0; overflow: hidden; }
+  .ph { min-height: 36px; padding: 4px 14px; flex-wrap: nowrap; }
+  .ov { flex: 1 1 0; height: auto; min-height: 0; }
+  .rattar { flex-wrap: nowrap; overflow-x: auto; justify-content: flex-start; scrollbar-width: none; }
+  .rattar::-webkit-scrollbar { display: none; }
+  .grp { flex: 1 1 auto; min-width: 0; border-bottom: 0; padding: 6px 3px 7px; }
+  .rattar.fa { justify-content: center; }
+  .rattar.fa .grp { flex: 0 1 auto; border-bottom: 0; padding: 6px 16px 7px; }
+  .ratt .rv { font-size: 9px; }
+  .rattar.fa .gk { gap: 14px; }
+  .ratt svg, .rattar.fa .ratt svg { width: 36px; height: 36px; }
+  .gl { margin-bottom: 5px; }
+  #spek { height: 46px; }
+  main > #mat { overflow: hidden; }
+  #mat > * { flex: none; }
+  .stor { padding: 8px 14px 6px; }
+  #dInt { height: 40px; margin: 6px 0 3px; }
+  .rad { padding: 2px 0; }
+  .rad.top { padding: 6px 14px; }
+  #staplar { height: 66px; }
+  .tre > div { padding: 6px 0 6px 12px; }
+  #mat > #gon { flex: 1 1 0; min-height: 0; height: auto; }
+  #korr { height: 24px; }
+}
 /* låg skärm (telefon på tvären): mindre huvud och flikrad */
 @media (max-width: 1000px) and (max-height: 500px) {
   #app { grid-template-rows: 38px minmax(0, 1fr) 46px; }

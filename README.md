@@ -7,6 +7,10 @@ Steg ett (den här versionen) är fristående: man lägger in egna ljudfiler. Po
 Steg två blir synken: inskickade låtar och demos listas i programmet, och mastern sparas som en egen version
 bredvid originalet (originalet skrivs aldrig över), för admin och editors.
 
+## 0.10.2
+- Utfälld iPhone Duo på tvären: allt får plats utan att rulla. Vågformen och kedjan är lägre, modulens bild tar den höjd som blir över, rattarna ligger på en rad, och stereobilden i mätarspalten krymper efter höjden. Kontrollerat för alla tio moduler.
+- MULTIBAND: hjälptexten i banden krockar inte längre i smala fönster.
+
 ## 0.10.1
 - iPhone Duo: flikarna i sidoremsan börjar längre ner, så att de inte krockar med klockan och wifi-symbolen (det syntes i simulatorn).
 - Bygget väntar och försöker igen när Apples distributionscertifikat är upptagna av andra appars byggen.

@@ -66,7 +66,7 @@ jobs:
 
   # ------------------------------------------------------------------ Mac-appen
   mac:
-    runs-on: macos-15
+    runs-on: macos-15-intel   # GitHubs Apple Silicon-maskiner har ofta slut på kapacitet (jobbet avbryts i kön); Intel-maskinen bygger samma universella app
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -366,8 +366,9 @@ jobs:
   # iPad-appen till TestFlight (samma app i App Store Connect, plattformen iOS). Efter Mac-uppladdningen, så att bara
   # ett distributionscertifikat är i bruk åt gången.
   testflight_ios:
+    # körs efter Mac-uppladdningen (så att de inte tar certifikatplatser samtidigt), men även om den föll eller hoppades över
     needs: [linux, ios, testflight]
-    if: github.ref == 'refs/heads/main'
+    if: ${{ always() && github.ref == 'refs/heads/main' && needs.linux.result == 'success' && needs.ios.result == 'success' }}
     runs-on: xcode-27
     timeout-minutes: 120
     env: { K: "${{ secrets.ASC_KEY_ID }}", I: "${{ secrets.ASC_ISSUER_ID }}", P: "${{ secrets.ASC_KEY_P8 }}", PAKET: se.blonda.master, TEAM: 369Y338GQN }

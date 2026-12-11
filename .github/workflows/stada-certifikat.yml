@@ -14,5 +14,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: |
+          F="$RUNNER_TEMP/asc.p8"
+          if printf '%s' "$P" | grep -q "BEGIN PRIVATE KEY"; then printf '%s\n' "$P" > $F
+          else { echo "-----BEGIN PRIVATE KEY-----"; printf '%s' "$P" | tr -d ' \r' | grep -v '^$'; echo "-----END PRIVATE KEY-----"; } > $F; fi
           python3 -m pip install --break-system-packages -q pyjwt cryptography requests
           python3 tools/asc.py revoke $CERT

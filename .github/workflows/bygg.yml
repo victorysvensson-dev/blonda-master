@@ -294,7 +294,8 @@ jobs:
           starta() { for f in 1 2 3; do xcrun simctl boot $1 || true; T 420 xcrun simctl bootstatus $1 -b && return 0; echo "simulatorn kom inte igång (försök $f)"; T 120 xcrun simctl shutdown $1 || true; sleep 15; done; return 1; }
           starta $UDID
           sleep 15
-          T 240 xcrun simctl install $UDID "$APP"
+          # installationen hänger sig ibland i simulatorn: starta om simulatorn och försök igen, upp till tre gånger
+          for f in 1 2 3; do T 300 xcrun simctl install $UDID "$APP" && break; echo "installationen gick inte (försök $f)"; [ $f = 3 ] && exit 1; T 120 xcrun simctl shutdown $UDID || true; sleep 15; starta $UDID; sleep 15; done
           mkdir -p shots
           T 240 xcrun simctl launch $UDID se.blonda.master || true
           sleep 50
@@ -331,7 +332,8 @@ jobs:
           starta() { for f in 1 2 3; do xcrun simctl boot $1 || true; T 420 xcrun simctl bootstatus $1 -b && return 0; echo "simulatorn kom inte igång (försök $f)"; T 120 xcrun simctl shutdown $1 || true; sleep 15; done; return 1; }
           starta $UDID
           sleep 15
-          T 240 xcrun simctl install $UDID "$APP"
+          # installationen hänger sig ibland i simulatorn: starta om simulatorn och försök igen, upp till tre gånger
+          for f in 1 2 3; do T 300 xcrun simctl install $UDID "$APP" && break; echo "installationen gick inte (försök $f)"; [ $f = 3 ] && exit 1; T 120 xcrun simctl shutdown $UDID || true; sleep 15; starta $UDID; sleep 15; done
           for forsok in 1 2 3; do
             (for n in 1 2 3 4 5 6 7 8; do sleep 8; xcrun simctl io $UDID screenshot --display=1 shots/telefon$n.png > /dev/null 2>&1 || xcrun simctl io $UDID screenshot shots/telefon$n.png > /dev/null 2>&1 || true; done) &
             T 300 xcrun simctl launch --console-pty $UDID se.blonda.master --test-ui 2>&1 | tee uit.txt || true

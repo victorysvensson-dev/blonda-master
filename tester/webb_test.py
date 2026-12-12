@@ -406,6 +406,8 @@ with sync_playwright() as p:
               let krock = 0; if (ra) { const v = [...ra.querySelectorAll('.rv')].map(e => e.getBoundingClientRect()).sort((x, y) => x.left - y.left); for (let k = 1; k < v.length; k++) if (v[k].left < v[k-1].right - 0.5 && Math.abs(v[k].top - v[k-1].top) < 4) krock++; }
               return { namn: document.querySelector('.ph .t').textContent, rull: Math.max(m.scrollHeight - m.clientHeight, a.scrollHeight - a.clientHeight, ra ? ra.scrollWidth - ra.clientWidth : 0), ov: o ? Math.round(o.getBoundingClientRect().height) : 0, krock, gon: Math.round(document.querySelector('#gon').getBoundingClientRect().height) }; }"""
             illa = []
+            under = p2.evaluate("""() => [...document.querySelectorAll('#kedja .pl8')].filter(t => t.querySelector('.gr') && t.querySelector('.vd')).map(t => Math.round((t.querySelector('.gr').getBoundingClientRect().top - t.querySelector('.vd').getBoundingClientRect().bottom) * 10) / 10)""")
+            krav(len(under) >= 2 and min(under) >= 1, f"utfälld Duo {'på tvären' if bredd else 'på höjden'}: mätaren i kedjans brickor ligger under texten, inte på den {under}")
             for i in range(p2.locator("#kedja .pl8:not(.ny)").count()):
                 p2.locator("#kedja .pl8:not(.ny)").nth(i).click(); p2.wait_for_timeout(150); r = p2.evaluate(MAT)
                 if r["rull"] > 0 or r["krock"] or r["ov"] < 120 or (bredd and r["gon"] < 90): illa.append(r)

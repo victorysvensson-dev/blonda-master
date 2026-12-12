@@ -7,6 +7,9 @@ Steg ett (den här versionen) är fristående: man lägger in egna ljudfiler. Po
 Steg två blir synken: inskickade låtar och demos listas i programmet, och mastern sparas som en egen version
 bredvid originalet (originalet skrivs aldrig över), för admin och editors.
 
+## 0.11.2
+- Utfällt läge: den lilla mätaren i kedjans brickor (t.ex. RESONANCE) låg på texten under modulnamnet. Texten har flyttats upp så att mätaren får egen plats under den.
+
 ## 0.11.1
 - iPhone Duo: EXPORT ligger högst upp i sidoremsan, sedan ett litet streck, sedan TRACKS, MASTER och METERS.
 

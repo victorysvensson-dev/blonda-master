@@ -7,6 +7,9 @@ Steg ett (den här versionen) är fristående: man lägger in egna ljudfiler. Po
 Steg två blir synken: inskickade låtar och demos listas i programmet, och mastern sparas som en egen version
 bredvid originalet (originalet skrivs aldrig över), för admin och editors.
 
+## 0.11.1
+- iPhone Duo: EXPORT ligger högst upp i sidoremsan, sedan ett litet streck, sedan TRACKS, MASTER och METERS.
+
 ## 0.11.0
 - Vågformen: knapparna MASTER, ORIGINAL och BOTH uppe till vänster väljer vad som visas – bara mastern, bara originalet, eller båda ovanpå varandra som förut. Valet sparas.
 - Vågformen: FULL visar bara vågformen över hela ytan (CLOSE eller Esc tar tillbaka). PLAY finns kvar där.

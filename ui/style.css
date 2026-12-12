@@ -73,7 +73,7 @@ main > section { min-height: 0; min-width: 0; }
 .vval .kn { height: 20px; font-size: 8px; letter-spacing: .14em; padding: 0 8px; background: var(--bg); color: var(--mute); }
 .vval .kn.on { background: var(--ink); color: var(--bg); border-color: var(--ink); }
 #vag:not(.har) .vval { display: none; }
-#vplay, #exp2 { display: none; }
+#vplay, #exp2, #flikar .fs { display: none; }
 /* bara vågformen */
 :root[data-vagfull] header, :root[data-vagfull] main > #lat, :root[data-vagfull] main > #mat, :root[data-vagfull] #mitt > *:not(#vag) { display: none !important; }
 :root[data-vagfull] #app { grid-template-rows: minmax(0, 1fr); }
@@ -419,6 +419,9 @@ main > section { min-height: 0; min-width: 0; }
 :root[data-rand] #fnu { margin: 0; white-space: normal; text-align: center; font-size: 9.5px; line-height: 1.5; min-height: 29px; max-width: 100%; }
 :root[data-rand] #play2 { width: 50px; height: 50px; flex: none; }
 :root[data-rand] #toast { bottom: 20px; }
+/* EXPORT ligger högst upp i remsan, sedan ett litet streck, sedan flikarna */
+:root[data-rand] #exp2 { order: -2; }
+:root[data-rand] #flikar .fs { display: block; order: -1; width: 26px; height: 1px; background: var(--line); margin: 5px 0; flex: none; }
 :root[data-rand] #exp2 { display: inline-flex; justify-content: center; width: 100%; height: 34px; padding: 0; border-radius: 12px; font-size: 9px; letter-spacing: .1em; flex: none; }
 /* innehållet går hela vägen ner (remsans knappar håller sig ovanför hemstrecket) */
 :root[data-rand] #app { bottom: 0; }

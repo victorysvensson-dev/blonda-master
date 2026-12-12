@@ -389,8 +389,9 @@ with sync_playwright() as p:
             r = p2.evaluate("""() => { const f = document.querySelector('#flikar').getBoundingClientRect(), m = document.querySelector('main').getBoundingClientRect(), k = document.querySelector('#flikar button[data-flik]').getBoundingClientRect(), pl = document.querySelector('#play2').getBoundingClientRect();
                 return { rand: document.documentElement.dataset.rand, fw: Math.round(f.width), fh: Math.round(f.height), fr: Math.round(f.right), mr: Math.round(m.right), mb: Math.round(m.bottom), ktop: Math.round(k.top), plb: Math.round(pl.bottom), mat: getComputedStyle(document.querySelector('#fmat')).display }; }""")
             krav(r["rand"] == "h" and r["fw"] == 84 and r["fr"] == w and r["fh"] == h and r["mr"] == w - 84 and r["mb"] == h, f"sidoremsa ({namn}): flikarna ligger i remsan och innehållet får hela höjden" + f" {r}")
-            krav(p2.evaluate("getComputedStyle(document.querySelector('#exp2')).display") != "none", f"sidoremsa ({namn}): EXPORT finns i remsan")
-            krav(r["ktop"] >= 160 and r["plb"] <= h and r["mat"] != "none", f"sidoremsa ({namn}): klockans plats lämnas fri, mätare och play syns")
+            ordn = p2.evaluate("(() => { const t = (q) => document.querySelector(q).getBoundingClientRect().top; return [t('#exp2'), t('#flikar .fs'), t('#flikar button[data-flik]'), t('#play2')]; })()")
+            krav(p2.evaluate("getComputedStyle(document.querySelector('#exp2')).display") != "none" and ordn[0] >= 160 and ordn[0] < ordn[1] < ordn[2] < ordn[3], f"sidoremsa ({namn}): EXPORT högst upp, sedan ett streck, sedan flikarna {ordn}")
+            krav(r["ktop"] >= 200 and r["plb"] <= h and r["mat"] != "none", f"sidoremsa ({namn}): klockans plats lämnas fri, mätare och play syns")
             p2.click("#play2"); p2.wait_for_function("document.querySelector('#app').classList.contains('spelar')", timeout=10000)
             p2.wait_for_function("parseFloat(document.querySelector('#fmat b').style.height) > 0", timeout=10000); p2.click("#play2")
             krav(True, f"sidoremsa ({namn}): mätaren rör sig när låten spelar")

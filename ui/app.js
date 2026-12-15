@@ -452,6 +452,51 @@
     Object.keys(S.spar.presets || {}).sort().forEach((k) => rader.push({ t: k, s: "YOURS", f: () => start({ mods: () => modsFran(S.spar.presets[k]) }) }));
     oppnaMeny(vid, rader);
   }
+  // ---------------------------------------------------------------------------------------- sessioner
+  // En session \u00e4r l\u00e5tlistan, varje l\u00e5ts kedja och inst\u00e4llningarna, sparade i en fil. Utan ljud (det vanliga): filen \u00e4r liten
+  // och pekar p\u00e5 l\u00e5tarna d\u00e4r de ligger. Med ljud: l\u00e5tarna ligger i filen, s\u00e5 att den g\u00e5r att flytta till en annan enhet.
+  const modsUt = (mods) => mods.map((m) => ({ typ: m.typ, on: m.on, pos: m.pos, p: m.p.slice() }));
+  function sessionData() {
+    spara();
+    return {
+      app: "BLONDA MASTER", v: 1, saved: new Date().toISOString(),
+      settings: { bits: S.bits, fade: fadeNu().namn, autoIn: S.spar.autoIn || "SPOTIFY", vagVisa: S.spar.vagVisa || "b", match: S.match },
+      cur: S.cur ? S.tracks.filter((t) => !t.err).indexOf(S.cur) : -1,
+      tracks: S.tracks.filter((t) => !t.err).map((t) => ({ id: t.id, name: t.name, nyckel: t.nyckel, egen: !orord(t.nyckel),
+        mods: modsUt(t === S.cur && t.ok ? t.mods : sparadKedja(t.nyckel) || standardKedja()) })),
+    };
+  }
+  function sessionMeny(vid) {
+    const n = S.tracks.filter((t) => !t.err).length, upptagen = !!S.batchPagar || !!S.exporterar || !!S.sessP;
+    const rader = [{ rubrik: "SESSION" + (S.sessNamn ? "  \u00b7  " + S.sessNamn : "") }];
+    rader.push({ t: "OPEN SESSION", s: n ? "REPLACES THE " + n + " TRACK" + (n === 1 ? "" : "S") + " IN THE LIST" : "TRACKS, CHAINS AND SETTINGS COME BACK", f: () => { if (!upptagen) Bridge.send({ t: "session_open" }); } });
+    if (n) {
+      rader.push({ t: "SAVE SESSION", s: "SMALL FILE  \u00b7  THE AUDIO STAYS WHERE IT IS", f: () => { if (!upptagen) Bridge.send({ t: "session_save", audio: false, data: sessionData() }); } });
+      rader.push({ t: "SAVE SESSION WITH AUDIO", s: "ONE FILE WITH THE TRACKS INSIDE  \u00b7  CAN BE MOVED TO ANOTHER DEVICE", f: () => { if (!upptagen) Bridge.send({ t: "session_save", audio: true, data: sessionData() }); } });
+    }
+    oppnaMeny(vid, rader);
+  }
+  // en session \u00f6ppnas: listan t\u00f6ms (bryggan har redan sl\u00e4ppt sina filer), inst\u00e4llningar och kedjor l\u00e4ggs p\u00e5 plats, sedan kommer l\u00e5tarna in som vanligt
+  function sessionIn(d, namn) {
+    S.tracks = []; S.cur = null; S.full = null; S.m = null; S.loop = null; S.ref = null; S.refHor = false; KO.length = 0;
+    S.sessNamn = namn || ""; S.sessSkydd = {}; S.sessCur = null;
+    const st = d.settings || {};
+    S.bits = st.bits === 16 ? 16 : 24; S.spar.bits = S.bits;
+    if (FADE.some((f) => f.namn === st.fade)) S.spar.fade = st.fade;
+    if (st.autoIn === "OFF" || malMed(st.autoIn)) S.spar.autoIn = st.autoIn;
+    if (st.vagVisa === "m" || st.vagVisa === "o" || st.vagVisa === "b") S.spar.vagVisa = st.vagVisa;
+    if (typeof st.match === "boolean") { S.match = st.match; S.spar.match = st.match; }
+    S.spar.autoK = S.spar.autoK || {};
+    (Array.isArray(d.tracks) ? d.tracks : []).forEach((t, i) => {
+      if (!t || typeof t.nyckel !== "string" || !Array.isArray(t.mods)) return;
+      const mods = modsFran(t.mods);
+      S.spar.kedjor[t.nyckel] = modsUt(mods);
+      if (t.egen) delete S.spar.autoK[t.nyckel]; else S.spar.autoK[t.nyckel] = kedjeTxt(S.spar.kedjor[t.nyckel]);
+      S.sessSkydd[t.nyckel] = true;   // l\u00e5tar ur en session f\u00e5r inte AUTO n\u00e4r de kommer in: de har redan sin kedja
+      if (i === d.cur) S.sessCur = t.nyckel;
+    });
+    spara(); vagKnappar(); ritaAllt();
+  }
   // Det som p\u00e5g\u00e5r visas i huvudet, oavsett vilken vy man st\u00e5r i: vad som g\u00f6rs, vilken l\u00e5t i ordningen och hur l\u00e5ngt det kommit.
   function jobbVisa() {
     let txt = "", p = 0;
@@ -462,7 +507,8 @@
       const nu = kvar.find((t) => t.batch.state === "run");
       p = n ? Math.min(1, (klara + (nu ? nu.batch.p || 0 : 0)) / n) : 0;
       txt = (S.torr ? "ANALYZING" : "BATCH EXPORT") + "  \u00b7  " + Math.min(n, klara + 1) + " / " + n + "  \u00b7  " + Math.round(p * 100) + " %";
-    } else if (S.exporterar) { p = S.expP || 0; txt = "EXPORTING  \u00b7  " + Math.round(p * 100) + " %"; }
+    } else if (S.sessP) { p = S.sessP.p || 0; txt = S.sessP.txt + "  \u00b7  " + Math.round(p * 100) + " %"; }
+    else if (S.exporterar) { p = S.expP || 0; txt = "EXPORTING  \u00b7  " + Math.round(p * 100) + " %"; }
     const j = $("#jobb");
     j.hidden = !txt; document.documentElement.toggleAttribute("data-jobb", !!txt);
     if (txt) { j.querySelector("b").textContent = txt; j.querySelector("i").style.width = (p * 100).toFixed(1) + "%"; }
@@ -901,7 +947,7 @@
   // v\u00e5gformens h\u00f6jd: dra i kanten under den (dubbelklick = som fr\u00e5n b\u00f6rjan)
   function sattVagh(h) { const max = Math.max(160, window.innerHeight - 470); if (h == null) { document.documentElement.style.removeProperty("--vagh"); delete S.spar.vagh; return; } h = Math.round(klamp(h, 110, max)); document.documentElement.style.setProperty("--vagh", h + "px"); S.spar.vagh = h; }
   // l\u00e5tlistans bredd: dra i kanten till h\u00f6ger om den (dubbelklick = som fr\u00e5n b\u00f6rjan)
-  function sattLatw(w) { if (w == null) { document.documentElement.style.removeProperty("--latw"); delete S.spar.latw; return; } w = Math.round(klamp(w, 200, Math.max(240, window.innerWidth - 760))); document.documentElement.style.setProperty("--latw", w + "px"); S.spar.latw = w; }
+  function sattLatw(w) { if (w == null) { document.documentElement.style.removeProperty("--latw"); delete S.spar.latw; return; } w = Math.round(klamp(w, 264, Math.max(300, window.innerWidth - 760))); document.documentElement.style.setProperty("--latw", w + "px"); S.spar.latw = w; }
   (function latDrag() {
     const d = $("#ldrag"); let x0 = null, w0 = 0;
     d.onpointerdown = (e) => { d.setPointerCapture(e.pointerId); x0 = e.clientX; w0 = $("#lat").getBoundingClientRect().width; d.classList.add("drar"); };
@@ -1112,6 +1158,7 @@
   $("#preset").onclick = (e) => { e.stopPropagation(); if (S.cur && S.cur.ok) presetMeny(e.currentTarget); };
   $("#auto").onclick = (e) => { e.stopPropagation(); if (S.cur && S.cur.ok && !S.autoPagar) autoMeny(e.currentTarget); };
   $("#batch").onclick = (e) => { e.stopPropagation(); if (!S.batchPagar) importMeny(e.currentTarget); };
+  $("#sess").onclick = (e) => { e.stopPropagation(); sessionMeny(e.currentTarget); };
   $("#bexp").onclick = (e) => { e.stopPropagation(); if (!S.batchPagar) exportMeny(e.currentTarget); };
   $("#angra").onclick = () => { const t = S.cur, a = S.angra; if (!t || !t.ok || !a || a.id !== t.id) return; S.angra = null; t.mods = a.mods; S.vald = Math.min(S.vald, Math.max(0, t.mods.length - 1)); kedjaTillMotor(); spara(); ritaAllt(); };
   $("#exp").onclick = () => { if (!S.cur || !S.cur.ok || S.exporterar) return; S.exporterar = true; S.expP = 0; Bridge.send(fadeMed({ t: "export", bits: S.bits })); ritaAllt(); };
@@ -1192,10 +1239,11 @@
       if (S.tracks.some((t) => t.id === f.id)) return;
       const t = { id: f.id, name: f.name, nyckel: f.name + "|" + (f.size || ""), ok: false, laddar: false, err: null, mods: [] };
       S.tracks.push(t); if (!forsta) forsta = t;
+      if (S.sessSkydd && S.sessSkydd[t.nyckel]) { delete S.sessSkydd[t.nyckel]; if (S.sessCur === t.nyckel) { forsta = t; S.sessCur = "-"; } return; }
       if (orord(t.nyckel)) nya.push(t);   // bara kedjor man sj\u00e4lv har \u00e4ndrat l\u00e4mnas i fred
     });
     if (nya.length && autoIn()) forbered(nya, autoIn());
-    if (forsta && (!S.cur || !S.cur.ok)) valj(forsta); else ritaAllt();
+    if (forsta && (!S.cur || !S.cur.ok || S.sessCur === "-")) { if (S.sessCur === "-") S.sessCur = null; valj(forsta); } else ritaAllt();
   };
   Bridge.on.loaded = (m) => {
     const t = S.tracks.find((x) => x.id === m.id); if (!t) return;
@@ -1211,6 +1259,17 @@
   };
   Bridge.on.m = (m) => { S.m = m; histIn(); };
   Bridge.on.full = (m) => { if (!S.cur || m.id !== S.cur.id) return; S.full = m.state === "done" ? m : Object.assign({}, S.full || {}, { state: "run", p: m.p }); };
+  Bridge.on.session = (m) => {
+    if (m.state === "run") { S.sessP = { txt: m.vad === "open" ? "OPENING SESSION" : "SAVING SESSION", p: m.p || 0 }; jobbVisa(); return; }
+    if (m.state === "open") { S.sessP = null; sessionIn(m.data || {}, m.namn); return; }
+    S.sessP = null; jobbVisa();
+    if (m.state === "saved") { S.sessNamn = m.namn || S.sessNamn; toast("Session saved  \u00b7  " + (m.namn || "") + (m.audio ? "  \u00b7  with the audio inside" : "  \u00b7  the audio stays where it is"), 8000); }
+    else if (m.state === "opened") {
+      const s = m.saknas || [];
+      toast("Session opened  \u00b7  " + (m.namn || "") + "  \u00b7  " + m.antal + " track" + (m.antal === 1 ? "" : "s") + (s.length ? "  \u00b7  " + s.length + " not found (" + s.slice(0, 3).join(", ") + (s.length > 3 ? ", \u2026" : "") + "). Add " + (s.length === 1 ? "it" : "them") + " again and the chain comes back." : ""), s.length ? 16000 : 8000);
+      ritaAllt();
+    } else if (m.state === "fel") toast("Session: " + (m.fel || "something went wrong"), 12000);
+  };
   Bridge.on.exp = (m) => {
     if (m.state === "run") { S.expP = m.p; $("#exp").textContent = "EXPORTING " + Math.round(m.p * 100) + " %"; $("#exp2").textContent = Math.round(m.p * 100) + " %"; jobbVisa(); return; }
     S.exporterar = false; ritaAllt();

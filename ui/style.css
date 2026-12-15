@@ -216,6 +216,10 @@ main > section { min-height: 0; min-width: 0; }
 .kn[hidden], .seg button[hidden], .rad[hidden] { display: none; }
 .kn.bara { padding: 0 7px; }
 #lat .rub { padding: 0 12px 0 16px; }
+/* tre knappar ska rymmas i den smalaste listan utan att + hamnar under dragkanten */
+#lat .rub { gap: 6px; }
+#lat .rub .kn { padding: 0 9px; letter-spacing: .08em; flex: none; }
+#lat .rub > span:first-child { flex: none; }
 #ab button.on[data-v="2"] { background: var(--a); color: var(--a-ink); }
 #meny button span { display: block; color: var(--mute); font-size: 8px; letter-spacing: .16em; margin-top: 4px; font-weight: 400; }
 #meny button:hover { background: var(--a); color: var(--a-ink); }
@@ -229,6 +233,7 @@ main > section { min-height: 0; min-width: 0; }
 header { position: relative; }
 #jobb { flex: none; display: flex; align-items: center; height: 24px; padding: 0 12px; border-radius: 12px; background: var(--a); color: var(--a-ink); font-size: 9px; letter-spacing: .14em; white-space: nowrap; font-variant-numeric: tabular-nums; }
 #jobb[hidden] { display: none; }
+:root[data-jobb] #fmt { display: none; }   /* medan något pågår lämnar formatraden plats åt låtnamnet */
 #jobb b { font-weight: 500; }
 #jobb i { position: absolute; left: 0; bottom: -1px; height: 3px; width: 0; background: var(--a); transition: width .2s linear; }
 #flikar { display: none; }
@@ -303,7 +308,8 @@ header { position: relative; }
   header > .logo, header > #ver, header > .hright { height: 42px; display: flex; align-items: center; }
   .logo { font-size: 12px; letter-spacing: .5em; }
   #ver { flex: none; width: 165px; height: 16px; margin: 13px 0; }
-  header > .hright { margin-left: auto; }
+  header > .hright { margin-left: auto; gap: 6px; }
+  #sess { min-height: 24px; height: 24px; padding: 0 8px; font-size: 8px; letter-spacing: .1em; }
   header > #titel { order: 9; flex: 1 1 100%; height: 26px; line-height: 26px; border-top: 1px solid var(--line); margin: 0 -12px; padding: 0 12px; }
   header > #titel:empty { display: none; }
   header > #jobb { order: 8; flex: 1 1 100%; height: 22px; border-radius: 0; margin: 0 -12px; justify-content: center; }

@@ -263,6 +263,7 @@ with sync_playwright() as p:
     pg.click("#batch"); pg.wait_for_timeout(200); pg.screenshot(path=f"{UT}/11_batchmeny.png")
     pg.click("#meny button:has-text('LOUD') >> nth=0")   # steg 1: förbered (AUTO ställer kedjorna)
     pg.wait_for_function("!__master.S.batchPagar && __master.S.tracks.every(t => t.batch && t.batch.state === 'done' && t.batch.torr)", timeout=90000)
+    krav(pg.evaluate("document.querySelector('#add').getBoundingClientRect().right <= document.querySelector('#lat .rub').getBoundingClientRect().right - 8"), "knapparna i låtlistans huvud ryms: + ligger inte under dragkanten")
     krav(pg.inner_text("#batch") == "BATCH IMPORT" and pg.inner_text("#bexp") == "BATCH EXPORT" and pg.evaluate("document.querySelector('#bexp').previousElementSibling.id") == "exp", "BATCH IMPORT ligger i låtlistan och BATCH EXPORT bredvid EXPORT")
     pg.wait_for_timeout(600); pg.click("#bexp"); pg.wait_for_timeout(200); pg.screenshot(path=f"{UT}/11b_exportmeny.png")
     pg.evaluate("window.__jobb = []; new MutationObserver(() => { const j = document.querySelector('#jobb'); if (!j.hidden) window.__jobb.push(j.textContent + ' | ' + j.querySelector('i').style.width); }).observe(document.querySelector('#jobb'), { subtree: true, childList: true, attributes: true, characterData: true })")
@@ -370,6 +371,56 @@ with sync_playwright() as p:
     krav(full[0] == full[2] and full[1] == full[3] and full[4] == "none", f"vågformen: FULL visar bara vågformen över hela fönstret {full}")
     pg.keyboard.press("Escape"); pg.wait_for_timeout(300)
     krav(pg.evaluate("document.querySelector('#vag').getBoundingClientRect().height") == fore and pg.evaluate("getComputedStyle(document.querySelector('#kedja')).display") != "none", "vågformen: Esc tar tillbaka den vanliga vyn")
+    # sessioner: spara utan och med ljud, öppna i en tom sida, kedjorna ska komma tillbaka och AUTO ska inte köras om
+    import zipfile as _zf, json as _json
+    sp = b.new_context(viewport={"width": 1440, "height": 900}).new_page(); sl = []
+    sp.on("console", lambda m: sl.append(m.text) if m.type in ("error", "warning") else None); sp.on("pageerror", lambda e: sl.append(str(e)))
+    sp.goto(URL); sp.evaluate("localStorage.clear()"); sp.reload(); sp.wait_for_function("window.__master && __master.S.defs")
+    with sp.expect_file_chooser() as fc: sp.click("#add")
+    fc.value.set_files([f"{TMP}/Musik 44k.wav", f"{TMP}/Ton 1k -20.wav"])
+    KLAR = "__master.S.tracks.length === 2 && __master.S.cur && __master.S.cur.ok && !__master.S.batchPagar && __master.S.full && __master.S.full.state === 'done'"
+    sp.wait_for_function(KLAR, timeout=90000); sp.wait_for_timeout(800)
+    sp.click("#lista .lat:nth-child(2)"); sp.wait_for_function("__master.S.cur && __master.S.cur.ok && __master.S.cur.name.startsWith('Ton')", timeout=30000)
+    sp.click("#fade"); sp.click("#meny button:has-text('LONG')"); sp.click("#bits")
+    KEDJOR = "JSON.stringify(__master.S.tracks.map(t => [t.name, JSON.stringify(__master.S.spar.kedjor[t.nyckel])]).sort())"
+    fore = sp.evaluate(KEDJOR)
+    sp.click("#sess"); sp.wait_for_timeout(150); sp.screenshot(path=f"{UT}/30_sessionmeny.png")
+    with sp.expect_download(timeout=30000) as dl: sp.click("#meny button:has-text('SAVE SESSION') >> nth=0")
+    latt = f"{TMP}/latt.blondamaster.zip"; dl.value.save_as(latt)
+    sp.click("#sess"); sp.wait_for_timeout(150)
+    with sp.expect_download(timeout=30000) as dl: sp.click("#meny button:has-text('SAVE SESSION WITH AUDIO')")
+    ljud = f"{TMP}/ljud.blondamaster.zip"; dl.value.save_as(ljud)
+    zl, zj = _zf.ZipFile(latt), _zf.ZipFile(ljud); dj = _json.loads(zj.read("session.json"))
+    krav(zl.testzip() is None and zl.namelist() == ["session.json"] and os.path.getsize(latt) < 20000, f"session utan ljud: en liten fil med bara session.json ({os.path.getsize(latt)} byte)")
+    krav(zj.testzip() is None and sorted(zj.namelist()) == ["audio/01 Musik 44k.wav", "audio/02 Ton 1k -20.wav", "session.json"] and zj.read("audio/01 Musik 44k.wav") == open(f"{TMP}/Musik 44k.wav", "rb").read() and dj["settings"]["fade"] == "LONG" and dj["settings"]["bits"] == 16 and dj["cur"] == 1, "session med ljud: låtarna ligger orörda i filen, med inställningarna och vilken låt som var öppen")
+    def oppna(fil):
+        sp.evaluate("localStorage.clear()"); sp.reload(); sp.wait_for_function("window.__master && __master.S.defs")
+        sp.click("#sess"); sp.wait_for_timeout(150)
+        with sp.expect_file_chooser() as fc: sp.click("#meny button:has-text('OPEN SESSION')")
+        fc.value.set_files([fil]); sp.wait_for_function("document.querySelector('#toast').textContent.includes('Session opened')", timeout=30000)
+    oppna(ljud)
+    sp.wait_for_function("__master.S.tracks.length === 2 && __master.S.cur && __master.S.cur.ok", timeout=60000); sp.wait_for_timeout(1500)
+    r = sp.evaluate("({ k: " + KEDJOR + ", auto: !!__master.S.batchPagar || __master.S.tracks.some(t => !!t.batch), cur: __master.S.cur.name, fade: document.querySelector('#fade').textContent, bits: __master.S.bits })")
+    krav(r["k"] == fore and not r["auto"] and r["cur"].startswith("Ton") and r["fade"] == "FADE LONG" and r["bits"] == 16, f"session med ljud öppnad i en tom sida: båda låtarna, samma kedjor, samma öppna låt och inställningar, och AUTO körs inte om ({r['cur']}, {r['fade']}, {r['bits']} bit)")
+    oppna(latt)
+    krav(sp.evaluate("__master.S.tracks.length") == 0 and "2 not found" in sp.inner_text("#toast"), "session utan ljud i webbläsaren: säger att låtarna behöver läggas till igen")
+    with sp.expect_file_chooser() as fc: sp.click("#add")
+    fc.value.set_files([f"{TMP}/Musik 44k.wav", f"{TMP}/Ton 1k -20.wav"])
+    sp.wait_for_function("__master.S.tracks.length === 2 && __master.S.cur && __master.S.cur.ok", timeout=60000); sp.wait_for_timeout(1500)
+    r = sp.evaluate("({ k: " + KEDJOR + ", auto: !!__master.S.batchPagar || __master.S.tracks.some(t => !!t.batch) })")
+    krav(r["k"] == fore and not r["auto"], "session utan ljud: när låtarna läggs till igen får de tillbaka sina kedjor, och AUTO körs inte om")
+    # en session som appen har skrivit (zip utan komprimering, gjord av ett annat program) ska också gå att öppna
+    with _zf.ZipFile(f"{TMP}/app.blondamaster", "w", _zf.ZIP_STORED) as z2:
+        z2.writestr("session.json", zj.read("session.json")); z2.write(f"{TMP}/Musik 44k.wav", "audio/01 Musik 44k.wav"); z2.write(f"{TMP}/Ton 1k -20.wav", "audio/02 Ton 1k -20.wav")
+    oppna(f"{TMP}/app.blondamaster")
+    sp.wait_for_function("__master.S.tracks.length === 2 && __master.S.cur && __master.S.cur.ok", timeout=60000)
+    krav(sp.evaluate(KEDJOR) == fore, "en session skriven av ett annat program (som appens) öppnas likadant")
+    with open(f"{TMP}/skrap.blondamaster", "wb") as f2: f2.write(b"inte en session" * 50)
+    sp.click("#sess"); sp.wait_for_timeout(150)
+    with sp.expect_file_chooser() as fc: sp.click("#meny button:has-text('OPEN SESSION')")
+    fc.value.set_files([f"{TMP}/skrap.blondamaster"]); sp.wait_for_function("document.querySelector('#toast').textContent.includes('not a BLONDA MASTER session')", timeout=20000)
+    krav(sp.evaluate("__master.S.tracks.length") == 2 and not sl, "en fil som inte är en session ändrar ingenting och ger ett tydligt besked" + ("" if not sl else ": " + " | ".join(sl[:3])))
+    sp.close()
     pg.goto("about:blank")   # den stora sidan ritar annars vidare och tar processorn från sidorna nedan
     # kompakt läge: telefon, hopfälld och utfälld iPhone Duo. En vy i taget, flikar längst ner, inget utanför skärmen.
     for namn, w, h in (("hopfalld Duo", 466, 678), ("utfalld Duo, hog", 626, 890), ("utfalld Duo, bred", 890, 626), ("iPhone", 393, 852)):

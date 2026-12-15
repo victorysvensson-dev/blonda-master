@@ -104,3 +104,34 @@ int masterSlappSjalvtest() {
         return fel;
     }
 }
+
+// ------------------------------------------------------------------------------------------------ bokmärken
+// Sandlådan (App Store-bygget) släpper bara in appen till filer man själv har valt, och bara tills den stängs.
+// Ett bokmärke med säkerhetsomfång gör att en sparad session får öppna samma filer igen nästa gång.
+// Utanför sandlådan fungerar det också (då behövs omfånget inte, och ett vanligt bokmärke används om det nekas).
+char* masterBokmarkeSkapa(const char* vag) {
+    @autoreleasepool {
+        if (vag == nullptr) return nullptr;
+        NSURL* u = [NSURL fileURLWithPath:[NSString stringWithUTF8String:vag]];
+        if (u == nil) return nullptr;
+        NSError* e = nil;
+        NSData* d = [u bookmarkDataWithOptions:NSURLBookmarkCreationWithSecurityScope includingResourceValuesForKeys:nil relativeToURL:nil error:&e];
+        if (d == nil) { e = nil; d = [u bookmarkDataWithOptions:0 includingResourceValuesForKeys:nil relativeToURL:nil error:&e]; }
+        if (d == nil) return nullptr;
+        NSString* b = [d base64EncodedStringWithOptions:0];
+        return b != nil ? strdup([b UTF8String]) : nullptr;
+    }
+}
+char* masterBokmarkeLos(const char* base64) {
+    @autoreleasepool {
+        if (base64 == nullptr) return nullptr;
+        NSData* d = [[NSData alloc] initWithBase64EncodedString:[NSString stringWithUTF8String:base64] options:NSDataBase64DecodingIgnoreUnknownCharacters];
+        if (d == nil) return nullptr;
+        BOOL gammalt = NO; NSError* e = nil;
+        NSURL* u = [NSURL URLByResolvingBookmarkData:d options:NSURLBookmarkResolutionWithSecurityScope relativeToURL:nil bookmarkDataIsStale:&gammalt error:&e];
+        if (u == nil) { e = nil; u = [NSURL URLByResolvingBookmarkData:d options:0 relativeToURL:nil bookmarkDataIsStale:&gammalt error:&e]; }
+        if (u == nil || [u path] == nil) return nullptr;
+        [u startAccessingSecurityScopedResource];   // hålls öppet tills appen stängs: låten ska kunna läsas om och exporteras
+        return strdup([[u path] UTF8String]);
+    }
+}

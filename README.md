@@ -7,6 +7,14 @@ Steg ett (den här versionen) är fristående: man lägger in egna ljudfiler. Po
 Steg två blir synken: inskickade låtar och demos listas i programmet, och mastern sparas som en egen version
 bredvid originalet (originalet skrivs aldrig över), för admin och editors.
 
+## 0.13.0
+- SESSION (uppe till höger): spara och öppna sessioner. En session minns låtlistan, varje låts kedja, vilken låt som var öppen och inställningarna (bitdjup, FADE, AUTO-mål, vågformsval).
+- SAVE SESSION sparar en liten fil utan ljud. Låtarna ligger kvar där de låg; på Mac hittas de igen även i App Store-bygget (med bokmärken som sandlådan godtar). Saknas en låt sägs det, och lägger man till den igen får den tillbaka sin kedja.
+- SAVE SESSION WITH AUDIO sparar en enda fil med låtarna i, som går att flytta mellan Mac, iPad och iPhone. Högst 4 GB.
+- OPEN SESSION ersätter låtlistan. Låtar ur en session får inte AUTO när de kommer in, eftersom de redan har sin kedja.
+- iPhone och iPad: inlagda låtar ligger nu kvar i appen mellan starterna (det som inte rörts på 30 dagar städas bort), så att en session utan ljud hittar dem igen.
+- Filen heter .blondamaster och är en zip utan komprimering.
+
 ## 0.12.0
 - BATCH är uppdelad i två knappar. BATCH IMPORT i låtlistan låter AUTO analysera alla låtar och sätta deras kedjor (inget exporteras). BATCH EXPORT ligger bredvid EXPORT och skriver alla låtar till en mapp.
 - Det som pågår syns nu i huvudet i alla vyer: export, batchexport och analys visas som en gul bricka med vilken låt i ordningen och procent, och en gul linje växer längs huvudets underkant.

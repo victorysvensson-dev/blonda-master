@@ -262,6 +262,67 @@ const Bridge = (() => {
     return new Blob([...delar, ...central, slut]);
   }
 
+  // ------------------------------------------------------------------ sessioner
+  // En session är alltid en zip med session.json i, och med låtarna under audio/ när ljudet ska med.
+  // Webbläsaren kan inte peka på filer på disken: utan ljud minns sessionen kedjorna, och låtarna läggs till igen.
+  async function sessionSpara(medLjud, data) {
+    const s = (st, mer) => on.session && on.session(Object.assign({ t: "session", state: st }, mer || {}));
+    try {
+      const delar = [], spar = data.tracks || [];
+      for (let i = 0; i < spar.length; i++) {
+        const t = spar[i], f = filer.get(t.id); delete t.id;
+        if (medLjud && f) {
+          s("run", { vad: "save", p: i / spar.length });
+          t.fil = "audio/" + String(i + 1).padStart(2, "0") + " " + f.namn;
+          delar.push({ namn: t.fil, data: new Uint8Array(await f.fil.arrayBuffer()) });
+        }
+      }
+      data.audio = !!medLjud;
+      delar.unshift({ namn: "session.json", data: new TextEncoder().encode(JSON.stringify(data, null, 1)) });
+      const d = new Date(), tva = (n) => String(n).padStart(2, "0");
+      const namn = "BLONDA MASTER session " + d.getFullYear() + "-" + tva(d.getMonth() + 1) + "-" + tva(d.getDate()) + " " + tva(d.getHours()) + tva(d.getMinutes()) + ".blondamaster.zip";
+      const l = await spara(namn, zip(delar));
+      if (l.ok) s("saved", { namn: l.namn, audio: !!medLjud }); else s("fel", { fel: l.fel });
+    } catch (e) { s("fel", { fel: (e && e.message) || "The session could not be saved." }); }
+  }
+  // läser en zip utan att ta in hela filen i minnet: innehållsförteckningen i slutet, sedan varje fil som en bit av zip-filen
+  async function zipLas(fil) {
+    const svans = new Uint8Array(await fil.slice(Math.max(0, fil.size - 66000)).arrayBuffer()), sd = new DataView(svans.buffer);
+    let e = -1; for (let i = svans.length - 22; i >= 0; i--) if (sd.getUint32(i, true) === 0x06054b50) { e = i; break; }
+    if (e < 0) throw new Error("This is not a BLONDA MASTER session.");
+    const cl = sd.getUint32(e + 12, true), co = sd.getUint32(e + 16, true);
+    const c = new Uint8Array(await fil.slice(co, co + cl).arrayBuffer()), cd = new DataView(c.buffer), ut = [];
+    for (let o = 0; o + 46 <= c.length && cd.getUint32(o, true) === 0x02014b50;) {
+      const metod = cd.getUint16(o + 10, true), storlek = cd.getUint32(o + 20, true), nl = cd.getUint16(o + 28, true), xl = cd.getUint16(o + 30, true), kl = cd.getUint16(o + 32, true), lo = cd.getUint32(o + 42, true);
+      const namn = new TextDecoder().decode(c.subarray(o + 46, o + 46 + nl));
+      const lh = new DataView(await fil.slice(lo, lo + 30).arrayBuffer());
+      ut.push({ namn, metod, bit: () => fil.slice(lo + 30 + lh.getUint16(26, true) + lh.getUint16(28, true), lo + 30 + lh.getUint16(26, true) + lh.getUint16(28, true) + storlek) });
+      o += 46 + nl + xl + kl;
+    }
+    return ut;
+  }
+  async function sessionOppna(fil) {
+    const s = (st, mer) => on.session && on.session(Object.assign({ t: "session", state: st }, mer || {}));
+    try {
+      const poster = await zipLas(fil), sj = poster.find((p) => p.namn === "session.json");
+      if (!sj || sj.metod !== 0) throw new Error("This is not a BLONDA MASTER session.");
+      const data = JSON.parse(await sj.bit().text());
+      if (!data || data.app !== "BLONDA MASTER" || !Array.isArray(data.tracks)) throw new Error("This is not a BLONDA MASTER session.");
+      // det gamla släpps: listan, det som spelas, referensen
+      filer.clear(); nu = null; refId = null; refLufs = null;
+      post({ t: "play", on: false }); post({ t: "ljud" }); post({ t: "ref" }); arb.postMessage({ t: "tom" });
+      const namn = fil.name.replace(/\.zip$/i, "").replace(/\.blondamaster$/i, "");
+      s("open", { data, namn });
+      const in_ = [], saknas = [];
+      for (const t of data.tracks) {
+        const p = t.fil ? poster.find((x) => x.namn === t.fil && x.metod === 0) : null;
+        if (p) in_.push(new File([p.bit()], t.name)); else saknas.push(t.name);
+      }
+      addFiles(in_);
+      s("opened", { namn, antal: in_.length, saknas });
+    } catch (e) { s("fel", { fel: (e && e.message) || "The session could not be opened." }); }
+  }
+
   function analysera(ms) {
     clearTimeout(analysT);
     if (!nu || !kedja || autoPagar) return;   // medan AUTO räknar väntar analysen (den körs när AUTO:s kedja kommer)
@@ -303,6 +364,14 @@ const Bridge = (() => {
       case "auto": if (nu) { clearTimeout(analysT); autoPagar = true; arb.postMessage({ t: "auto", id: nu.id, lufs: m.lufs, tak: m.tak }); } break;
       case "batch": fade = m.torr ? { fadeIn: 0, fadeUt: 0 } : { fadeIn: +m.fadeIn || 0, fadeUt: +m.fadeUt || 0 }; batch(m.items, m.bits, !!m.torr); break;
       case "export": if (nu && kedja) { clearTimeout(analysT); arb.postMessage({ t: "export", id: nu.id, kedja, bits: m.bits, fadeIn: m.fadeIn, fadeUt: m.fadeUt }); } break;
+      case "session_save": sessionSpara(!!m.audio, JSON.parse(JSON.stringify(m.data))); break;
+      case "session_open": {
+        const inp = document.createElement("input");
+        inp.type = "file"; inp.accept = ".blondamaster,.zip,application/zip";
+        inp.onchange = () => { if (inp.files && inp.files[0]) sessionOppna(inp.files[0]); };
+        inp.click();
+        break;
+      }
       case "kurva": {
         if (!calc) break;
         new Float64Array(calc.memory.buffer, calc.mm_par(), 16).set(m.p);

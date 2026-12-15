@@ -22,6 +22,7 @@ static bool gUiOk = false;       // gränssnittet har hört av sig
 #else
  #define VALJARE_I(komp)
 #endif
+static bool gTestSess = false;   // --test-session (med --test-ui): sparar och öppnar sessioner med två provlåtar och skriver ut hur det gick
 static bool gTestValj = false;   // --test-valj (med --test-ui): öppnar filväljaren efter en stund, så att bygget kan ta en bild av den
 static bool gTestUi = false;     // --test-ui: avslutar med 0 när gränssnittet har startat (används för att prova sandlådan)
 static bool gIngenVakt = false;  // --no-watchdog: bara för att visa att självtestet faller utan vakten
@@ -33,6 +34,10 @@ bool masterJusteraWebbvy(void* nativeView);   // app/ios_webbvy.mm
 void masterSlappInstallera(void (*fn)(void*, const char* const*, int), void* vem);
 bool masterSlappAnmal(void* nativeView);
 int masterSlappSjalvtest();
+// Sandlådan (App Store-bygget) får bara läsa filer man själv har valt, och bara tills appen stängs. Ett bokmärke
+// låter en sparad session hitta och öppna samma filer igen nästa gång. Svaren är malloc-strängar (eller nullptr).
+char* masterBokmarkeSkapa(const char* vag);
+char* masterBokmarkeLos(const char* base64);
 #endif
 
 namespace bm = blonda::master;
@@ -142,7 +147,7 @@ public:
                   .withEventListener("master", [this](juce::var m) { franGranssnittet(m); })
                   .withResourceProvider([this](const juce::String& u) { return resurs(u); })) {
        #if JUCE_IOS
-        importMapp().deleteRecursively();   // kopior från förra gången appen var igång
+        stadaGammalt(importMapp(), 30); stadaGammalt(sessMapp(), 30);   // kopior som inte rörts på en månad
        #endif
         format.registerBasicFormats();
         motor.forbered(48000);
@@ -400,6 +405,10 @@ private:
             skicka(o.get());
             if (startFel.isNotEmpty()) fel("The audio output could not be opened: " + startFel);
             skickaUtgangar();
+            if (gTestUi && gTestSess && !gUiOk) {
+                juce::Component::SafePointer<Huvud> h(this);
+                juce::Timer::callAfterDelay(1500, [h] { if (h != nullptr) h->sessionSjalvtest(); });
+            }
             if (gTestUi && gTestValj && !gUiOk) {
                 juce::Component::SafePointer<Huvud> h(this);
                #if JUCE_IOS
@@ -470,6 +479,8 @@ private:
         else if (t == "seek") motor.sok((long long)(double)m["pos"]);
         else if (t == "loop") motor.sattSlinga((long long)(double)m["a"], (long long)(double)m["b"]);
         else if (t == "ab") { motor.lyssnaOriginal((bool)m["orig"]); motor.lyssnaReferens((bool)m["ref"]); }
+        else if (t == "session_save") sessionSpara((bool)m["audio"], m["data"].clone());
+        else if (t == "session_open") sessionOppna();
         else if (t == "ref") {
             const auto id = m["id"].isString() ? m["id"].toString() : juce::String();
             refId = filer.count(id.toStdString()) ? id : juce::String();
@@ -504,7 +515,261 @@ private:
     // iOS: en fil som väljs i Filer ligger utanför appen och får bara läsas genom den adress väljaren lämnar
     // (JUCE öppnar den med rätt behörighet i createInputStream). En vanlig sökväg går inte att läsa - då hände
     // ingenting när man valt en låt. Därför kopieras de valda filerna in i appens egen mapp och läses därifrån.
-    static juce::File importMapp() { return juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("import"); }
+    // (mappen ligger kvar mellan starterna, så att en sparad session hittar låtarna igen; det som inte rörts på 30 dagar städas bort)
+    static juce::File importMapp() { return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile("BLONDA MASTER").getChildFile("Imported"); }
+    static void stadaGammalt(const juce::File& mapp, int dagar) {
+        const auto grans = juce::Time::getCurrentTime() - juce::RelativeTime::days(dagar);
+        for (const auto& f : mapp.findChildFiles(juce::File::findFiles, true))
+            if (f.getLastModificationTime() < grans && f.getLastAccessTime() < grans) f.deleteFile();
+    }
+
+    // ---------------------------------------------------------------- sessioner
+    // En session är en zip (utan komprimering) med session.json i: låtlistan, varje låts kedja och inställningarna.
+    // Utan ljud pekar den på låtarna där de ligger (sökväg, och på Mac ett bokmärke som sandlådan godtar).
+    // Med ljud ligger låtarna under audio/ i samma fil, och packas upp i appens egen mapp när sessionen öppnas.
+    static juce::File sessMapp() { return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile("BLONDA MASTER").getChildFile("Sessions"); }
+    void sessSkicka(const char* state, const std::function<void(juce::DynamicObject&)>& fyll = {}) {
+        auto o = medd("session"); o->setProperty("state", state); if (fyll) fyll(*o); skicka(o.get());
+    }
+    void sessFel(const juce::String& text) { sessSkicka("fel", [&](juce::DynamicObject& o) { o.setProperty("fel", text); }); }
+    // visar hur långt ett bakgrundsjobb har kommit, tills det säger att det är klart
+    void sessFramsteg(std::shared_ptr<double> p, std::shared_ptr<std::atomic<bool>> klar, const char* vad) {
+        juce::Component::SafePointer<Huvud> jag(this);
+        juce::Timer::callAfterDelay(200, [jag, p, klar, vad] {
+            if (jag == nullptr || klar->load()) return;
+            jag->sessSkicka("run", [&](juce::DynamicObject& o) { o.setProperty("vad", vad); o.setProperty("p", juce::jlimit(0.0, 1.0, *p)); });
+            jag->sessFramsteg(p, klar, vad);
+        });
+    }
+    // skriver sessionen till mal (i bakgrunden) och säger till när det är klart: tom text = det gick bra
+    void sessionSkriv(const juce::File& mal, bool medLjud, juce::var data, std::function<void(juce::String)> klart) {
+        struct Post { juce::File fil; juce::String iZip; };
+        auto poster = std::make_shared<std::vector<Post>>();
+        double summa = 0;
+        if (auto* tr = data["tracks"].getArray()) {
+            int nr = 0;
+            for (auto& t : *tr) {
+                auto* o = t.getDynamicObject(); if (o == nullptr) continue;
+                ++nr;
+                const auto it = filer.find(t["id"].toString().toStdString());
+                o->removeProperty("id");
+                if (it == filer.end()) continue;
+                const auto& f = it->second;
+                o->setProperty("path", f.getFullPathName());
+               #if JUCE_MAC
+                if (char* b = masterBokmarkeSkapa(f.getFullPathName().toRawUTF8())) { o->setProperty("bokm", juce::String::fromUTF8(b)); std::free(b); }
+               #endif
+                if (medLjud && f.existsAsFile()) {
+                    const auto iZip = "audio/" + juce::String(nr).paddedLeft('0', 2) + " " + f.getFileName();
+                    o->setProperty("fil", iZip); poster->push_back({ f, iZip }); summa += (double)f.getSize();
+                }
+            }
+        }
+        if (auto* o = data.getDynamicObject()) o->setProperty("audio", medLjud);
+        if (summa > 3.9e9) { klart("The tracks are larger than 4 GB together, which is more than a session with audio can hold. Save the session without audio instead."); return; }
+        const auto json = juce::JSON::toString(data);
+        auto p = std::make_shared<double>(0.0); auto fardig = std::make_shared<std::atomic<bool>>(false);
+        sessFramsteg(p, fardig, "save");
+        juce::Thread::launch([mal, json, poster, p, fardig, klart] {
+            juce::String felText;
+            {
+                juce::ZipFile::Builder b;
+                juce::MemoryBlock mb(json.toRawUTF8(), json.getNumBytesAsUTF8());
+                b.addEntry(new juce::MemoryInputStream(mb, true), 0, "session.json", juce::Time::getCurrentTime());
+                for (const auto& x : *poster) b.addFile(x.fil, 0, x.iZip);
+                mal.deleteFile();
+                juce::FileOutputStream ut(mal);
+                if (!ut.openedOk()) felText = "Could not write to " + mal.getFileName() + ".";
+                else { ut.setPosition(0); ut.truncate(); if (!b.writeToStream(ut, p.get())) felText = "The session could not be written."; ut.flush(); if (felText.isEmpty() && !ut.getStatus().wasOk()) felText = "The session could not be written (is the disk full?)."; }
+            }
+            fardig->store(true);
+            juce::MessageManager::callAsync([klart, felText] { klart(felText); });
+        });
+    }
+    // Självtest: två provlåtar sparas i en session utan ljud och en med ljud, och båda öppnas igen. Sedan tas en låt bort
+    // från disken: sessionen utan ljud ska då säga att den saknas, och den med ljud ska ändå ha båda.
+    void sessionSjalvtest() {
+        const auto mapp = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("sesstest");
+        mapp.deleteRecursively(); mapp.createDirectory();
+        juce::StringArray vagar;
+        for (int i = 0; i < 2; ++i) {
+            juce::AudioBuffer<float> b(2, 24000 + i * 1000); juce::Random r(7 + i);
+            for (int c = 0; c < 2; ++c) for (int n = 0; n < b.getNumSamples(); ++n) b.setSample(c, n, 0.1f * (r.nextFloat() * 2.0f - 1.0f));
+            const auto f = mapp.getChildFile(i == 0 ? "prov ett.wav" : "prov tva.wav");
+            const auto e = skrivWav(f, b, 48000, 24);
+            if (e.isNotEmpty()) { printf("SESS  FEL: provlaten kunde inte skrivas: %s\n", e.toRawUTF8()); fflush(stdout); return; }
+            vagar.add(f.getFullPathName());
+        }
+        filer.clear(); laggTill(vagar);
+        auto gor = [this]() {
+            juce::Array<juce::var> tr;
+            for (const auto& par : filer) {
+                juce::DynamicObject::Ptr o = new juce::DynamicObject();
+                o->setProperty("id", juce::String(par.first)); o->setProperty("name", par.second.getFileName());
+                o->setProperty("nyckel", par.second.getFileName() + "|" + juce::String(par.second.getSize())); o->setProperty("mods", juce::Array<juce::var>());
+                tr.add(o.get());
+            }
+            juce::DynamicObject::Ptr d = new juce::DynamicObject();
+            d->setProperty("app", "BLONDA MASTER"); d->setProperty("v", 1); d->setProperty("tracks", tr);
+            return juce::var(d.get());
+        };
+        const auto latt = mapp.getChildFile("latt.blondamaster"), ljud = mapp.getChildFile("ljud.blondamaster"), ett = juce::File(vagar[0]);
+        juce::Component::SafePointer<Huvud> jag(this);
+        const auto d1 = gor(), d2 = gor();   // båda beskrivningarna görs nu, medan listan är just de två provlåtarna
+        sessionSkriv(latt, false, d1, [jag, d2, latt, ljud, ett](juce::String e1) {
+            if (jag == nullptr) return;
+            jag->sessionSkriv(ljud, true, d2, [jag, latt, ljud, ett, e1](juce::String e2) {
+                if (jag == nullptr) return;
+                printf("SESS  sparad utan ljud: %s (%d byte), med ljud: %s (%d byte)\n", e1.isEmpty() ? "ok" : e1.toRawUTF8(), (int)latt.getSize(), e2.isEmpty() ? "ok" : e2.toRawUTF8(), (int)ljud.getSize()); fflush(stdout);
+                jag->sessionLas(latt, "latt", false);                                                   // väntat: 2 låtar, 0 saknas
+                juce::Timer::callAfterDelay(1500, [jag, ljud] { if (jag != nullptr) jag->sessionLas(ljud, "ljud", false); });   // 2, 0
+                juce::Timer::callAfterDelay(3000, [jag, latt, ett] { if (jag != nullptr) { ett.deleteFile(); jag->sessionLas(latt, "latt", false); } });   // 1, 1
+                juce::Timer::callAfterDelay(4500, [jag, ljud] { if (jag != nullptr) jag->sessionLas(ljud, "ljud", false); });   // 2, 0
+            });
+        });
+    }
+    void sessionSpara(bool medLjud, const juce::var& data) {
+        if (filer.empty()) return;
+        const auto namn = "BLONDA MASTER session " + juce::Time::getCurrentTime().formatted("%Y-%m-%d %H%M") + ".blondamaster";
+        juce::Component::SafePointer<Huvud> jag(this);
+        auto klar = [jag, medLjud](const juce::File& f) {
+            if (jag == nullptr) return;
+            jag->sessSkicka("saved", [&](juce::DynamicObject& o) { o.setProperty("namn", f.getFileNameWithoutExtension()); o.setProperty("audio", medLjud); });
+        };
+       #if JUCE_IOS
+        // iOS: skriv i appens tillfälliga mapp, och låt sedan Filer fråga var sessionen ska ligga
+        const auto tmp = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile(namn);
+        sessionSkriv(tmp, medLjud, data, [jag, tmp, klar](juce::String felText) {
+            if (jag == nullptr) { tmp.deleteFile(); return; }
+            if (felText.isNotEmpty()) { tmp.deleteFile(); jag->sessFel(felText); return; }
+            jag->valjare = std::make_unique<juce::FileChooser>("Save the session", tmp, "*.blondamaster" VALJARE_I(jag.getComponent()));
+            jag->valjare->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles, [jag, tmp, klar](const juce::FileChooser& fc) {
+                const bool sparad = !fc.getURLResults().isEmpty();
+                tmp.deleteFile();
+                if (jag == nullptr) return;
+                if (sparad) klar(tmp); else jag->sessSkicka("avbrutet");
+            });
+        });
+       #else
+        const auto start = (sessFil.existsAsFile() ? sessFil.getParentDirectory() : juce::File::getSpecialLocation(juce::File::userDocumentsDirectory)).getChildFile(namn);
+        valjare = std::make_unique<juce::FileChooser>("Save the session", start, "*.blondamaster");
+        valjare->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting,
+                             [jag, medLjud, data, klar](const juce::FileChooser& fc) {
+            if (jag == nullptr) return;
+            auto mal = fc.getResult();
+            if (mal == juce::File()) { jag->sessSkicka("avbrutet"); return; }
+            if (!mal.hasFileExtension("blondamaster")) mal = mal.withFileExtension("blondamaster");
+            jag->sessionSkriv(mal, medLjud, data, [jag, mal, klar](juce::String felText) {
+                if (jag == nullptr) return;
+                if (felText.isNotEmpty()) { jag->sessFel(felText); return; }
+                jag->sessFil = mal; klar(mal);
+            });
+        });
+       #endif
+    }
+    void sessionOppna() {
+        juce::Component::SafePointer<Huvud> jag(this);
+        const auto start = sessFil.existsAsFile() ? sessFil.getParentDirectory() : juce::File::getSpecialLocation(juce::File::userDocumentsDirectory);
+        valjare = std::make_unique<juce::FileChooser>("Open a session", start, "*.blondamaster;*.zip" VALJARE_I(this));
+        valjare->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [jag](const juce::FileChooser& fc) {
+            if (jag == nullptr) return;
+           #if JUCE_IOS
+            // iOS: filen ligger utanför appen och läses genom adressen (som låtarna): kopiera in den först
+            const auto adr = fc.getURLResults();
+            if (adr.isEmpty()) { jag->sessSkicka("avbrutet"); return; }
+            const auto u = adr[0];
+            auto p = std::make_shared<double>(0.0); auto fardig = std::make_shared<std::atomic<bool>>(false);
+            jag->sessFramsteg(p, fardig, "open");
+            juce::Thread::launch([jag, u, fardig] {
+                auto namn = juce::URL::removeEscapeChars(u.getFileName()); if (namn.isEmpty()) namn = "session.blondamaster";
+                const auto tmp = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("oppna " + namn);
+                bool ok = false;
+                if (auto in = u.createInputStream(juce::URL::InputStreamOptions(juce::URL::ParameterHandling::inAddress))) {
+                    tmp.deleteFile(); juce::FileOutputStream ut(tmp);
+                    if (ut.openedOk()) { ut.writeFromInputStream(*in, -1); ut.flush(); ok = ut.getStatus().wasOk() && tmp.getSize() > 0; }
+                }
+                fardig->store(true);
+                juce::MessageManager::callAsync([jag, tmp, namn, ok] {
+                    if (jag == nullptr) { tmp.deleteFile(); return; }
+                    if (!ok) { tmp.deleteFile(); jag->sessFel("Could not read the selected file."); return; }
+                    jag->sessionLas(tmp, juce::File::createLegalFileName(namn).upToLastOccurrenceOf(".", false, false), true);
+                });
+            });
+           #else
+            const auto f = fc.getResult();
+            if (f == juce::File()) { jag->sessSkicka("avbrutet"); return; }
+            jag->sessFil = f;
+            jag->sessionLas(f, f.getFileNameWithoutExtension(), false);
+           #endif
+        });
+    }
+    // läser en sessionsfil: packar upp ljudet om det ligger i den, letar annars upp låtarna där de låg, och lägger sedan in allt
+    void sessionLas(const juce::File& fil, juce::String namn, bool taBortEfter) {
+        if (namn.endsWithIgnoreCase(".blondamaster")) namn = namn.dropLastCharacters(13);
+        auto p = std::make_shared<double>(0.0); auto fardig = std::make_shared<std::atomic<bool>>(false);
+        sessFramsteg(p, fardig, "open");
+        juce::Component::SafePointer<Huvud> jag(this);
+        juce::Thread::launch([jag, fil, namn, taBortEfter, p, fardig] {
+            juce::String felText; juce::var data; juce::StringArray vagar, saknas;
+            {
+                juce::ZipFile z(fil);
+                const int ix = z.getIndexOfFileName("session.json");
+                if (ix < 0) felText = "This is not a BLONDA MASTER session.";
+                else {
+                    if (std::unique_ptr<juce::InputStream> s { z.createStreamForEntry(ix) }) data = juce::JSON::parse(s->readEntireStreamAsString());
+                    auto* tr = data["tracks"].getArray();
+                    if (data["app"].toString() != "BLONDA MASTER" || tr == nullptr) felText = "This is not a BLONDA MASTER session.";
+                    else {
+                        const auto mapp = sessMapp().getChildFile(juce::File::createLegalFileName(namn.isEmpty() ? "session" : namn));
+                        bool mappKlar = false; int nr = 0;
+                        for (auto& t : *tr) {
+                            *p = (double)nr++ / (double)juce::jmax(1, tr->size());
+                            const auto lnamn = t["name"].toString();
+                            juce::File hittad;
+                            const int zi = t["fil"].isString() ? z.getIndexOfFileName(t["fil"].toString()) : -1;
+                            if (zi >= 0) {   // ljudet ligger i sessionen: packa upp det i appens egen mapp
+                                if (!mappKlar) { mapp.deleteRecursively(); mapp.createDirectory(); mappKlar = true; }
+                                const auto mal = mapp.getChildFile(juce::File::createLegalFileName(lnamn.isEmpty() ? juce::String("track ") + juce::String(nr) : lnamn));
+                                if (std::unique_ptr<juce::InputStream> s { z.createStreamForEntry(zi) }) {
+                                    juce::FileOutputStream ut(mal);
+                                    if (ut.openedOk()) { ut.writeFromInputStream(*s, -1); ut.flush(); if (ut.getStatus().wasOk()) hittad = mal; }
+                                }
+                            } else {
+                               #if JUCE_MAC
+                                if (t["bokm"].isString()) if (char* v = masterBokmarkeLos(t["bokm"].toString().toRawUTF8())) { const juce::File f(juce::String::fromUTF8(v)); std::free(v); if (f.existsAsFile()) hittad = f; }
+                               #endif
+                                if (hittad == juce::File() && t["path"].isString()) { const auto v = t["path"].toString(); if (juce::File::isAbsolutePath(v)) { const juce::File f(v); if (f.existsAsFile()) hittad = f; } }
+                                if (hittad == juce::File() && lnamn.isNotEmpty()) {   // iPhone/iPad: appens mapp kan ha bytt plats; leta efter namnet bland det som lagts in
+                                    const auto f = importMapp().getChildFile(juce::File::createLegalFileName(lnamn));
+                                    if (f.existsAsFile()) hittad = f;
+                                }
+                            }
+                            if (hittad.existsAsFile()) {
+                                hittad.setLastAccessTime(juce::Time::getCurrentTime()); vagar.add(hittad.getFullPathName());
+                            } else saknas.add(lnamn);
+                        }
+                    }
+                }
+            }
+            if (taBortEfter) fil.deleteFile();
+            fardig->store(true);
+            juce::MessageManager::callAsync([jag, felText, data, vagar, saknas, namn] {
+                if (jag == nullptr) return;
+                if (felText.isNotEmpty()) { jag->sessFel(felText); return; }
+                // det gamla släpps: listan, det som spelas, referensen
+                jag->filer.clear(); jag->refId = juce::String(); ++jag->refNr; jag->slappRef();
+                if (jag->lat) { ++jag->omgang; jag->bytLat(nullptr); }
+                jag->sessSkicka("open", [&](juce::DynamicObject& o) { o.setProperty("data", data); o.setProperty("namn", namn); });
+                jag->laggTill(vagar);
+                jag->sessSkicka("opened", [&](juce::DynamicObject& o) {
+                    o.setProperty("namn", namn); o.setProperty("antal", vagar.size());
+                    juce::Array<juce::var> s; for (const auto& x : saknas) s.add(x); o.setProperty("saknas", s);
+                });
+                if (gTestUi) { printf("SESS  oppnad: %d latar, %d saknas\n", vagar.size(), saknas.size()); fflush(stdout); }
+            });
+        });
+    }
+
     void hamtaIn(const juce::Array<juce::URL>& adresser) {
         if (adresser.isEmpty()) return;
         juce::Component::SafePointer<Huvud> jag(this);
@@ -986,6 +1251,7 @@ private:
     juce::String startFel;
     juce::StringArray vidStart;
     std::unique_ptr<juce::FileChooser> valjare;
+    juce::File sessFil;   // senast sparade eller öppnade session (nästa spara-ruta börjar i samma mapp)
     juce::ThreadPool pool {1};
     juce::ThreadPool poolB {1};        // batchen
     int webbvyRakna = 25;
@@ -1006,7 +1272,7 @@ public:
         if (rad.contains("--test-drop")) { setApplicationReturnValue(masterSlappSjalvtest()); quit(); return; }
        #endif
         gTestLjud = rad.contains("--test-audio");
-        gTestUi = rad.contains("--test-ui"); gTestValj = rad.contains("--test-valj");
+        gTestUi = rad.contains("--test-ui"); gTestValj = rad.contains("--test-valj"); gTestSess = rad.contains("--test-session");
         if (gTestUi) juce::Timer::callAfterDelay(60000, [] { if (gUiOk) return; printf("FEL   granssnittet startade inte inom 60 s\n"); fflush(stdout); juce::JUCEApplication::getInstance()->setApplicationReturnValue(1); juce::JUCEApplication::quit(); });
         gIngenVakt = rad.contains("--no-watchdog");
         fonster = std::make_unique<Fonster>(); oppna(rad);

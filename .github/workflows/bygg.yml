@@ -111,12 +111,16 @@ jobs:
         run: |
           rm -rf sandlada && mkdir sandlada && cp -R "build/BlondaMaster_artefacts/Release/BLONDA MASTER.app" sandlada/
           printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' '<plist version="1.0"><dict>' \
-            '<key>com.apple.security.app-sandbox</key><true/>' '<key>com.apple.security.files.user-selected.read-write</key><true/>' \
+            '<key>com.apple.security.app-sandbox</key><true/>' '<key>com.apple.security.files.user-selected.read-write</key><true/>' '<key>com.apple.security.files.bookmarks.app-scope</key><true/>' \
             '<key>com.apple.security.network.client</key><true/>' '</dict></plist>' > sandlada/ent.plist
           plutil -lint sandlada/ent.plist
           codesign --force -s - --options runtime --entitlements sandlada/ent.plist "sandlada/BLONDA MASTER.app"
-          "sandlada/BLONDA MASTER.app/Contents/MacOS/BLONDA MASTER" --test-ui | tee sandlada.txt
+          "sandlada/BLONDA MASTER.app/Contents/MacOS/BLONDA MASTER" --test-ui --test-session | tee sandlada.txt
           grep -q "^OK " sandlada.txt
+          # sessioner: sparas utan och med ljud och öppnas igen; när en låt tagits bort från disken saknas den bara i sessionen utan ljud
+          grep -a "^SESS " sandlada.txt
+          grep -a -q "^SESS  sparad utan ljud: ok .*med ljud: ok" sandlada.txt
+          [ "$(grep -a "^SESS  oppnad" sandlada.txt | tr -d '\r' | sed 's/^SESS  oppnad: //' | tr '\n' ';')" = "2 latar, 0 saknas;2 latar, 0 saknas;1 latar, 1 saknas;2 latar, 0 saknas;" ]
       - name: Starta appen och ta en skärmdump
         continue-on-error: true
         run: |
@@ -237,6 +241,7 @@ jobs:
           <plist version="1.0"><dict>
             <key>com.apple.security.app-sandbox</key><true/>
             <key>com.apple.security.files.user-selected.read-write</key><true/>
+            <key>com.apple.security.files.bookmarks.app-scope</key><true/>
             <key>com.apple.security.network.client</key><true/>
             <key>com.apple.application-identifier</key><string>$TEAM.$PAKET</string>
             <key>com.apple.developer.team-identifier</key><string>$TEAM</string>
@@ -346,10 +351,14 @@ jobs:
           # filväljaren ska komma upp när man trycker på ADD (bild tas medan den är uppe)
           T 60 xcrun simctl terminate $UDID se.blonda.master || true; sleep 3
           (sleep 14; xcrun simctl io $UDID screenshot --display=1 shots/telefon_valj.png > /dev/null 2>&1 || true; sleep 4; xcrun simctl io $UDID screenshot --display=1 shots/telefon_valj2.png > /dev/null 2>&1 || true) &
-          T 60 xcrun simctl launch --console-pty $UDID se.blonda.master --test-ui --test-valj 2>&1 | tee valj.txt | grep -a "^OK \|^VALJ \|^IN " || true
+          T 60 xcrun simctl launch --console-pty $UDID se.blonda.master --test-ui --test-valj --test-session 2>&1 | tee valj.txt | grep -a "^OK \|^VALJ \|^IN " || true
           wait
           T 60 xcrun simctl terminate $UDID se.blonda.master || true; sleep 3
           grep -a -q "^IN    1 filer inlasta, 0 missade" valj.txt
+          # sessioner: sparas utan och med ljud och öppnas igen; när en låt tagits bort från disken saknas den bara i sessionen utan ljud
+          grep -a "^SESS " valj.txt
+          grep -a -q "^SESS  sparad utan ljud: ok .*med ljud: ok" valj.txt
+          [ "$(grep -a "^SESS  oppnad" valj.txt | tr -d '\r' | sed 's/^SESS  oppnad: //' | tr '\n' ';')" = "2 latar, 0 saknas;2 latar, 0 saknas;1 latar, 1 saknas;2 latar, 0 saknas;" ]
           # en bild av det som syns när appen har hunnit starta
           xcrun simctl boot $UDID || true; T 300 xcrun simctl bootstatus $UDID -b || true
           T 240 xcrun simctl launch $UDID se.blonda.master || true

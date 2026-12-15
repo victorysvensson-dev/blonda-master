@@ -14,6 +14,7 @@
     <div class="logo">BLONDA</div>
     <canvas id="ver" aria-label="MASTER __VERSION__"></canvas>
     <div id="titel"></div>
+    <div id="jobb" hidden><b></b><i></i></div>
     <div class="hright">
       <span id="fmt"></span>
       <button id="utg" class="kn" title="Audio output" hidden>OUTPUT</button>
@@ -22,7 +23,7 @@
   </header>
   <main>
     <section id="lat">
-      <div class="rub"><span>TRACKS</span><span class="fj"></span><button id="batch" class="kn">BATCH</button><button id="ref" class="kn vx" title="Pick a finished track to compare with">REF</button><button id="add" class="kn bara" title="Add audio files" aria-label="Add audio files"><svg class="ic s" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button></div>
+      <div class="rub"><span>TRACKS</span><span class="fj"></span><button id="batch" class="kn" title="Let AUTO analyze every track and set its chain. Nothing is exported.">BATCH IMPORT</button><button id="ref" class="kn vx" title="Pick a finished track to compare with">REF</button><button id="add" class="kn bara" title="Add audio files" aria-label="Add audio files"><svg class="ic s" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button></div>
       <div id="lista"></div>
       <div id="ldrag" title="Drag to make the track list wider or narrower"></div>
       <div id="tips">DROP WAV OR AIFF FILES ANYWHERE</div>
@@ -36,7 +37,9 @@
         <button id="match" class="kn vx" title="Play master and original equally loud">MATCH</button>
         <span class="fj"></span>
         <button id="bits" class="kn" title="Export bit depth: 24 bit, or 16 bit with dither">24 BIT</button>
+        <button id="fade" class="kn" title="Fade in and fade out on the exported file">FADE OFF</button>
         <button id="exp" class="kn fyll">EXPORT</button>
+        <button id="bexp" class="kn" title="Export all tracks to a folder">BATCH EXPORT</button>
       </div>
       <div id="kedjehuvud"><span class="kt">CHAIN</span><button id="preset" class="kn">PRESET</button><button id="auto" class="kn">AUTO</button><button id="angra" class="kn" hidden>UNDO</button><span class="fj"></span><span id="kinfo"></span></div>
       <div id="kedja"></div>
@@ -75,6 +78,7 @@
     <span id="fmat" aria-hidden="true"><i><b></b></i><i><b></b></i></span>
     <span id="fnu"></span>
     <button id="exp2" class="kn fyll">EXPORT</button>
+    <button id="bexp2" class="kn">BATCH<br>EXPORT</button>
     <span class="fs"></span>
     <button id="play2" class="rund" aria-label="Play or stop"><svg class="ic" viewBox="0 0 24 24"><path class="pl" d="M8 5.5v13l11-6.5z"/><path class="st" d="M7 6h10v12H7z"/></svg></button>
   </nav>

@@ -123,7 +123,7 @@ const Bridge = (() => {
 
   // ------------------------------------------------------------------ batch: flera låtar i rad, i en egen arbetare
   // (egen arbetare, så att den låt som är öppen kan spelas och analyseras som vanligt under tiden)
-  let arbB = null, batchPagar = false;
+  let arbB = null, batchPagar = false, fade = { fadeIn: 0, fadeUt: 0 };
   function batchEn(it, bits) {
     return new Promise((klar) => {
       const f = filer.get(it.id);
@@ -135,11 +135,11 @@ const Bridge = (() => {
         if (m.t === "batch1" && m.state === "run") on.batch && on.batch({ t: "batch", id: it.id, state: "run", p: m.p });
         else if (m.t === "batch1") klar({ ok: true, m });
         else if (m.t === "avkoda") {
-          try { const ljud = await avkoda(m.buf); arbB.postMessage({ t: "batch1", id: it.id, ljud, kedjaMods: m.batch.kedjaMods, auto: m.batch.auto, bits: m.batch.bits }, [ljud.l.buffer, ljud.r.buffer]); }
+          try { const ljud = await avkoda(m.buf); arbB.postMessage({ t: "batch1", id: it.id, ljud, kedjaMods: m.batch.kedjaMods, auto: m.batch.auto, bits: m.batch.bits, fadeIn: m.batch.fadeIn, fadeUt: m.batch.fadeUt }, [ljud.l.buffer, ljud.r.buffer]); }
           catch (e) { klar({ ok: false, fel: "This file type cannot be read. Use WAV or AIFF." }); }
         } else if (m.t === "fel") klar({ ok: false, fel: m.fel });
       };
-      arbB.postMessage({ t: "batch1", id: it.id, fil: f.fil, kedjaMods: it.mods, auto: it.auto, bits });
+      arbB.postMessage({ t: "batch1", id: it.id, fil: f.fil, kedjaMods: it.mods, auto: it.auto, bits, fadeIn: fade.fadeIn, fadeUt: fade.fadeUt });
     });
   }
   async function batch(items, bits, torr) {   // torr = bara analys: AUTO ställer kedjorna, inget exporteras
@@ -301,8 +301,8 @@ const Bridge = (() => {
       case "seek": case "loop": case "ab": case "match": case "reset": case "visa": post(m); break;
       case "ref": refId = m.id && filer.get(m.id) ? m.id : null; refLufs = null; if (!refId) { post({ t: "ref" }); on.ref && on.ref({ t: "ref", id: null, state: "none" }); } else refStart(); break;
       case "auto": if (nu) { clearTimeout(analysT); autoPagar = true; arb.postMessage({ t: "auto", id: nu.id, lufs: m.lufs, tak: m.tak }); } break;
-      case "batch": batch(m.items, m.bits, !!m.torr); break;
-      case "export": if (nu && kedja) { clearTimeout(analysT); arb.postMessage({ t: "export", id: nu.id, kedja, bits: m.bits }); } break;
+      case "batch": fade = m.torr ? { fadeIn: 0, fadeUt: 0 } : { fadeIn: +m.fadeIn || 0, fadeUt: +m.fadeUt || 0 }; batch(m.items, m.bits, !!m.torr); break;
+      case "export": if (nu && kedja) { clearTimeout(analysT); arb.postMessage({ t: "export", id: nu.id, kedja, bits: m.bits, fadeIn: m.fadeIn, fadeUt: m.fadeUt }); } break;
       case "kurva": {
         if (!calc) break;
         new Float64Array(calc.memory.buffer, calc.mm_par(), 16).set(m.p);

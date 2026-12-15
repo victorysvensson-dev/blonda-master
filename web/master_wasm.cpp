@@ -90,6 +90,7 @@ EXPORT(mm_off_resultat) double* mm_off_resultat() {
     r[0] = off->m.mat.ls.integrerad(); r[1] = lin2db(off->m.mat.tpMax); r[2] = off->m.mat.ls.lra(); r[3] = (double)off->m.mat.klipp;
     return r;
 }
+EXPORT(mm_tona) void mm_tona(float* l, float* r, double n, double fs, double inSek, double utSek) { tona(l, r, (long long)n, fs, inSek, utSek); }
 EXPORT(mm_ditra16) void mm_ditra16(float* x, double n) { ditra16(x, (long long)n, ditter); }
 
 // ------------------------------------------------------------------ AUTO: automatisk mastring mot ett mål (arbetaren)

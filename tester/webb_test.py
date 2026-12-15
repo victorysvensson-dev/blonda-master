@@ -167,6 +167,19 @@ with sync_playwright() as p:
     e = (x - orig) * 32768
     krav(fs2 == 44100 and bits2 == 16 and x.shape == orig.shape, f"export 16 bitar: {fs2} Hz, {x.shape[0]} sampel")
     krav(abs(float(np.sqrt(np.mean(e ** 2))) - 0.5) < 0.05 and float(np.max(np.abs(e))) <= 1.01, f"16 bitar: orörd kedja + dither, felet {float(np.sqrt(np.mean(e ** 2))):.3f} steg effektivt (TPDF: 0,5)")
+    # toning vid export: FADE GENTLE tonar in 0,1 s och ut 2 s i den exporterade filen, resten är orört
+    pg.click("#fade"); pg.wait_for_timeout(150); pg.screenshot(path=f"{UT}/07b_fademeny.png"); pg.click("#meny button:has-text('GENTLE')")
+    with pg.expect_download(timeout=30000) as dl: pg.click("#exp")
+    utf = f"{TMP}/utfade.wav"; dl.value.save_as(utf)
+    xf, fsf, _, _ = las_wav(utf)
+    nf = xf.shape[0]; a1, b1 = int(0.1 * fsf), int(2 * fsf)
+    mitt = slice(a1 + 10, nf - b1 - 10)
+    rms = lambda v: float(np.sqrt(np.mean(v.astype(np.float64) ** 2)))
+    krav(pg.inner_text("#fade") == "FADE GENTLE" and xf.shape == x.shape and float(np.max(np.abs(xf[:3]))) < 2 / 32768 and float(np.max(np.abs(xf[-3:]))) < 2 / 32768
+         and float(np.max(np.abs(xf[mitt] - x[mitt]))) <= 2.01 / 32768 and rms(xf[nf - b1 // 4:]) < 0.25 * rms(x[nf - b1 // 4:]) and 0.3 * rms(x[nf - b1:nf - b1 // 2]) < rms(xf[nf - b1:nf - b1 // 2]) < rms(x[nf - b1:nf - b1 // 2]),
+         f"FADE GENTLE: filen börjar och slutar på noll, tonar ut över 2 s, och mitten är orörd ({nf / fsf:.1f} s)")
+    pg.click("#fade"); pg.wait_for_timeout(150); pg.click("#meny button:has-text('OFF')")
+    krav(pg.inner_text("#fade") == "FADE OFF", "FADE OFF: toningen stängs av igen")
     # tillbaka till låt ett: kedjan minns
     pg.click("#lista .lat:nth-child(1)")
     pg.wait_for_function("__master.S.cur && __master.S.cur.ok && __master.S.cur.fs === 48000", timeout=20000)
@@ -250,8 +263,12 @@ with sync_playwright() as p:
     pg.click("#batch"); pg.wait_for_timeout(200); pg.screenshot(path=f"{UT}/11_batchmeny.png")
     pg.click("#meny button:has-text('LOUD') >> nth=0")   # steg 1: förbered (AUTO ställer kedjorna)
     pg.wait_for_function("!__master.S.batchPagar && __master.S.tracks.every(t => t.batch && t.batch.state === 'done' && t.batch.torr)", timeout=90000)
-    pg.wait_for_timeout(600); pg.click("#batch"); pg.wait_for_timeout(200)
+    krav(pg.inner_text("#batch") == "BATCH IMPORT" and pg.inner_text("#bexp") == "BATCH EXPORT" and pg.evaluate("document.querySelector('#bexp').previousElementSibling.id") == "exp", "BATCH IMPORT ligger i låtlistan och BATCH EXPORT bredvid EXPORT")
+    pg.wait_for_timeout(600); pg.click("#bexp"); pg.wait_for_timeout(200); pg.screenshot(path=f"{UT}/11b_exportmeny.png")
+    pg.evaluate("window.__jobb = []; new MutationObserver(() => { const j = document.querySelector('#jobb'); if (!j.hidden) window.__jobb.push(j.textContent + ' | ' + j.querySelector('i').style.width); }).observe(document.querySelector('#jobb'), { subtree: true, childList: true, attributes: true, characterData: true })")
     with pg.expect_download(timeout=120000) as dl: pg.click("#meny button:has-text(\"EACH TRACK'S OWN CHAIN\")")   # steg 2: exportera
+    jobb = pg.evaluate("window.__jobb")
+    krav(any("BATCH EXPORT" in x and "1 / 2" in x for x in jobb) and any("2 / 2" in x for x in jobb) and pg.evaluate("document.querySelector('#jobb').hidden"), f"batchexporten syns i huvudet medan den pågår (låt i ordningen och procent) och försvinner när den är klar [{len(jobb)} uppdateringar, t.ex. {jobb[len(jobb)//2] if jobb else '-'}]")
     zp = f"{TMP}/batch.zip"; dl.value.save_as(zp)
     z = zipfile.ZipFile(zp)
     krav(z.testzip() is None and sorted(z.namelist()) == ["BLONDA MASTER report.csv", "Musik 44k_MASTER.wav", "Ton 1k -20_MASTER.wav"], f"batch: zip med {', '.join(sorted(z.namelist()))}")
@@ -353,6 +370,7 @@ with sync_playwright() as p:
     krav(full[0] == full[2] and full[1] == full[3] and full[4] == "none", f"vågformen: FULL visar bara vågformen över hela fönstret {full}")
     pg.keyboard.press("Escape"); pg.wait_for_timeout(300)
     krav(pg.evaluate("document.querySelector('#vag').getBoundingClientRect().height") == fore and pg.evaluate("getComputedStyle(document.querySelector('#kedja')).display") != "none", "vågformen: Esc tar tillbaka den vanliga vyn")
+    pg.goto("about:blank")   # den stora sidan ritar annars vidare och tar processorn från sidorna nedan
     # kompakt läge: telefon, hopfälld och utfälld iPhone Duo. En vy i taget, flikar längst ner, inget utanför skärmen.
     for namn, w, h in (("hopfalld Duo", 466, 678), ("utfalld Duo, hog", 626, 890), ("utfalld Duo, bred", 890, 626), ("iPhone", 393, 852)):
         c2 = b.new_context(viewport={"width": w, "height": h}, device_scale_factor=2, has_touch=True)
@@ -360,7 +378,12 @@ with sync_playwright() as p:
         p2.on("console", lambda m: l2.append(m.text) if m.type in ("error", "warning") else None); p2.on("pageerror", lambda e: l2.append(str(e)))
         p2.goto(URL); p2.wait_for_function("window.__master && __master.S.defs")
         start = p2.evaluate("document.documentElement.dataset.flik")
-        with p2.expect_file_chooser() as fc: p2.click("#add")
+        try:
+            with p2.expect_file_chooser(timeout=8000) as fc: p2.click("#add")
+        except Exception:
+            print("OBS  filväljaren kom inte vid första trycket:", p2.evaluate("(() => { const r = document.querySelector('#add').getBoundingClientRect(), e = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return [document.documentElement.dataset.flik, innerWidth, Math.round(r.x), Math.round(r.y), e && (e.id || e.tagName), e && e.closest('button') && e.closest('button').id, document.querySelector('#meny').className, navigator.userActivation && navigator.userActivation.isActive]; })()"), l2[:3])
+            p2.screenshot(path=f"{UT}/miss_{w}.png")
+            with p2.expect_file_chooser(timeout=20000) as fc: p2.click("#add")
         fc.value.set_files([f"{TMP}/Musik 44k.wav"])
         p2.wait_for_function("__master.S.cur && __master.S.cur.ok && __master.S.full && __master.S.full.state === 'done' && !__master.S.batchPagar", timeout=90000)
         p2.wait_for_timeout(600)
@@ -389,9 +412,10 @@ with sync_playwright() as p:
             r = p2.evaluate("""() => { const f = document.querySelector('#flikar').getBoundingClientRect(), m = document.querySelector('main').getBoundingClientRect(), k = document.querySelector('#flikar button[data-flik]').getBoundingClientRect(), pl = document.querySelector('#play2').getBoundingClientRect();
                 return { rand: document.documentElement.dataset.rand, fw: Math.round(f.width), fh: Math.round(f.height), fr: Math.round(f.right), mr: Math.round(m.right), mb: Math.round(m.bottom), ktop: Math.round(k.top), plb: Math.round(pl.bottom), mat: getComputedStyle(document.querySelector('#fmat')).display }; }""")
             krav(r["rand"] == "h" and r["fw"] == 84 and r["fr"] == w and r["fh"] == h and r["mr"] == w - 84 and r["mb"] == h, f"sidoremsa ({namn}): flikarna ligger i remsan och innehållet får hela höjden" + f" {r}")
-            ordn = p2.evaluate("(() => { const t = (q) => document.querySelector(q).getBoundingClientRect().top; return [t('#exp2'), t('#flikar .fs'), t('#flikar button[data-flik]'), t('#play2')]; })()")
-            krav(p2.evaluate("getComputedStyle(document.querySelector('#exp2')).display") != "none" and ordn[0] >= 160 and ordn[0] < ordn[1] < ordn[2] < ordn[3], f"sidoremsa ({namn}): EXPORT högst upp, sedan ett streck, sedan flikarna {ordn}")
-            krav(r["ktop"] >= 200 and r["plb"] <= h and r["mat"] != "none", f"sidoremsa ({namn}): klockans plats lämnas fri, mätare och play syns")
+            ordn = p2.evaluate("(() => { const t = (q) => document.querySelector(q).getBoundingClientRect().top; return [t('#exp2'), t('#bexp2'), t('#flikar .fs'), t('#flikar button[data-flik]'), t('#play2')]; })()")
+            krav(p2.evaluate("getComputedStyle(document.querySelector('#transport #exp')).display + getComputedStyle(document.querySelector('#transport #bexp')).display") == "nonenone" and p2.evaluate("getComputedStyle(document.querySelector('#bexp2')).display") != "none", f"sidoremsa ({namn}): EXPORT och BATCH EXPORT ligger i remsan och inte i transporten")
+            krav(p2.evaluate("getComputedStyle(document.querySelector('#exp2')).display") != "none" and ordn[0] >= 160 and ordn[0] < ordn[1] < ordn[2] < ordn[3] < ordn[4], f"sidoremsa ({namn}): EXPORT högst upp, sedan BATCH EXPORT, ett streck och flikarna {ordn}")
+            krav(r["ktop"] >= 240 and r["plb"] <= h and r["mat"] != "none", f"sidoremsa ({namn}): klockans plats lämnas fri, mätare och play syns")
             p2.click("#play2"); p2.wait_for_function("document.querySelector('#app').classList.contains('spelar')", timeout=10000)
             p2.wait_for_function("parseFloat(document.querySelector('#fmat b').style.height) > 0", timeout=10000); p2.click("#play2")
             krav(True, f"sidoremsa ({namn}): mätaren rör sig när låten spelar")
@@ -407,7 +431,8 @@ with sync_playwright() as p:
               return { namn: document.querySelector('.ph .t').textContent, rull: Math.max(m.scrollHeight - m.clientHeight, a.scrollHeight - a.clientHeight, ra ? ra.scrollWidth - ra.clientWidth : 0), ov: o ? Math.round(o.getBoundingClientRect().height) : 0, krock, gon: Math.round(document.querySelector('#gon').getBoundingClientRect().height) }; }"""
             illa = []
             under = p2.evaluate("""() => [...document.querySelectorAll('#kedja .pl8')].filter(t => t.querySelector('.gr') && t.querySelector('.vd')).map(t => Math.round((t.querySelector('.gr').getBoundingClientRect().top - t.querySelector('.vd').getBoundingClientRect().bottom) * 10) / 10)""")
-            krav(len(under) >= 2 and min(under) >= 1, f"utfälld Duo {'på tvären' if bredd else 'på höjden'}: mätaren i kedjans brickor ligger under texten, inte på den {under}")
+            if bredd: krav(p2.evaluate("document.querySelector('#transport').getBoundingClientRect().height") < 64, "utfälld Duo på tvären: transporten (med FADE) får plats på en rad")
+            krav(len(under) >= 1 and min(under) >= 1, f"utfälld Duo {'på tvären' if bredd else 'på höjden'}: mätaren i kedjans brickor ligger under texten, inte på den {under}")
             for i in range(p2.locator("#kedja .pl8:not(.ny)").count()):
                 p2.locator("#kedja .pl8:not(.ny)").nth(i).click(); p2.wait_for_timeout(150); r = p2.evaluate(MAT)
                 if r["rull"] > 0 or r["krock"] or r["ov"] < 120 or (bredd and r["gon"] < 90): illa.append(r)

@@ -273,6 +273,18 @@ int main() {
         double hopp = 0; for (size_t i = 23990; i < 24600; ++i) hopp = std::max(hopp, (double)std::abs(ul[i] - ul[i - 1]));
         krav(hopp < 0.009, "av/på glider över utan knäpp (största språng mellan två sampel %.4f)", hopp);
     }
+    {   // toning vid export
+        const int n = 48000 * 10; std::vector<float> l(n, 1.0f), r(n, -1.0f);
+        tona(l.data(), r.data(), n, 48000, 0.5, 2.0);
+        bool vaxer = true; for (int i = 1; i < 24000; ++i) if (l[i] < l[i - 1]) vaxer = false;
+        bool faller = true; for (int i = n - 96000 + 1; i < n; ++i) if (l[i] > l[i - 1]) faller = false;
+        krav(l[0] == 0.0f && r[0] == 0.0f && vaxer && nara(l[12000], 0.5, 0.001) && l[24000] == 1.0f && l[n / 2] == 1.0f && r[n / 2] == -1.0f, "toning in: borjar pa noll, vaxer mjukt, halva nivan i mitten av toningen, sedan orord");
+        krav(faller && l[n - 96000 - 1] == 1.0f && nara(l[n - 48000], 0.5, 0.001) && std::fabs(l[n - 1]) < 1e-9 && std::fabs(r[n - 1]) < 1e-9, "toning ut: orord fram till toningen, faller mjukt, slutar pa noll");
+        std::vector<float> k(1000, 1.0f), k2(1000, 1.0f); tona(k.data(), k2.data(), 1000, 48000, 5.0, 5.0);
+        bool okk = true; for (auto x : k) if (!(x >= 0.0f && x <= 1.0f)) okk = false;
+        std::vector<float> o(100, 0.7f), o2(100, 0.7f); tona(o.data(), o2.data(), 100, 48000, 0, 0);
+        krav(okk && k[0] == 0.0f && std::fabs(k[999]) < 1e-3 && o[0] == 0.7f && o[99] == 0.7f, "toning: langre an laten kortas sa att den ryms; 0 sekunder ror ingenting");
+    }
     {
         std::vector<float> v(48000); for (auto& x : v) x = 0.1f * brus(rng);
         auto orig = v; uint32_t st = 1; ditra16(v.data(), (long long)v.size(), st);

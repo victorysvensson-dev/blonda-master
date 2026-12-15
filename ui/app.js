@@ -403,6 +403,15 @@
   }
   // F\u00f6rbered: AUTO st\u00e4ller kedjan f\u00f6r en eller flera l\u00e5tar i bakgrunden, utan att exportera n\u00e5got.
   // L\u00e5tarna k\u00f6as, s\u00e5 att nya kan l\u00e4ggas till medan andra r\u00e4knas.
+  // Toning vid export: tonar in b\u00f6rjan och ut slutet av den f\u00e4rdiga filen. G\u00e4ller EXPORT och BATCH EXPORT, inte uppspelningen.
+  const FADE = [
+    { namn: "OFF", kort: "FADE OFF", s: "THE FILE STARTS AND ENDS EXACTLY AS THE MIX", fin: 0, fut: 0 },
+    { namn: "SHORT", kort: "FADE SHORT", s: "IN 0.01 S  \u00b7  OUT 0.05 S  \u00b7  ONLY REMOVES CLICKS", fin: 0.01, fut: 0.05 },
+    { namn: "GENTLE", kort: "FADE GENTLE", s: "IN 0.1 S  \u00b7  OUT 2 S", fin: 0.1, fut: 2 },
+    { namn: "LONG", kort: "FADE LONG", s: "IN 0.5 S  \u00b7  OUT 5 S", fin: 0.5, fut: 5 },
+  ];
+  const fadeNu = () => FADE.find((f) => f.namn === S.spar.fade) || FADE[0];
+  const fadeMed = (o) => { const f = fadeNu(); o.fadeIn = f.fin; o.fadeUt = f.fut; return o; };
   const KO = [];
   const malMed = (namn) => MAL.find((m) => m.namn === namn) || null;
   const autoIn = () => (S.spar.autoIn === "OFF" ? null : malMed(S.spar.autoIn) || MAL[0]);   // m\u00e5let f\u00f6r nya l\u00e5tar (fr\u00e5n b\u00f6rjan SPOTIFY)
@@ -418,25 +427,47 @@
     Bridge.send({ t: "batch", items, bits: S.bits, torr: true });
     ritaAllt();
   }
-  function batchMeny(vid) {
+  // BATCH IMPORT (i l\u00e5tlistan): AUTO analyserar alla l\u00e5tar och s\u00e4tter deras kedjor. Inget exporteras.
+  function importMeny(vid) {
+    const rader = [{ rubrik: "AUTO SETS EVERY TRACK'S CHAIN  \u00b7  NOTHING IS EXPORTED" }];
+    MAL.forEach((m) => rader.push({ t: m.namn, s: m.lufs + " LUFS  \u00b7  LISTEN AND TWEAK AFTERWARDS", f: () => forbered(S.tracks.filter((t) => !t.err), m) }));
+    oppnaMeny(vid, rader);
+  }
+  // BATCH EXPORT (bredvid EXPORT): alla l\u00e5tar skrivs till en mapp
+  function exportMeny(vid) {
     const start = (hur) => {
       const lista = S.tracks.filter((t) => !t.err);
       if (!lista.length) return;
       S.batchPagar = true; S.torr = false;
       lista.forEach((t) => (t.batch = { state: "vantar", p: 0 }));
       const items = lista.map((t) => ({ id: t.id, auto: hur.auto || null, mods: hur.auto ? null : (hur.mods ? hur.mods() : t === S.cur && t.ok ? kopia(t.mods) : sparadKedja(t.nyckel) || standardKedja()).slice().sort((x, y) => x.pos - y.pos).map((m) => ({ typ: m.typ, on: m.on, p: m.p.slice() })) }));
-      Bridge.send({ t: "batch", items, bits: S.bits });
+      Bridge.send(fadeMed({ t: "batch", items, bits: S.bits }));
       ritaAllt();
     };
     const n = S.tracks.filter((t) => !t.err).length;
-    const rader = [{ rubrik: "1  \u00b7  PREPARE: AUTO SETS EVERY TRACK'S CHAIN, NOTHING IS EXPORTED" }];
-    MAL.forEach((m) => rader.push({ t: m.namn, s: m.lufs + " LUFS  \u00b7  LISTEN AND TWEAK AFTERWARDS", f: () => forbered(S.tracks.filter((t) => !t.err), m) }));
-    rader.push({ rubrik: "2  \u00b7  EXPORT ALL " + n + " TRACKS  \u00b7  " + S.bits + " BIT" });
-    rader.push({ t: "EACH TRACK'S OWN CHAIN", s: "AS PREPARED OR TWEAKED PER TRACK", f: () => start({}) });
+    const rader = [{ rubrik: "EXPORT ALL " + n + " TRACKS  \u00b7  " + S.bits + " BIT  \u00b7  " + fadeNu().kort }];
+    rader.push({ t: "EACH TRACK'S OWN CHAIN", s: "AS SET BY AUTO OR TWEAKED PER TRACK", f: () => start({}) });
     rader.push({ rubrik: "OR EXPORT WITH THE SAME PRESET ON ALL" });
     FABRIK.forEach((f) => rader.push({ t: f.namn, s: f.vad, f: () => start({ mods: () => fabrikMods(f) }) }));
     Object.keys(S.spar.presets || {}).sort().forEach((k) => rader.push({ t: k, s: "YOURS", f: () => start({ mods: () => modsFran(S.spar.presets[k]) }) }));
     oppnaMeny(vid, rader);
+  }
+  // Det som p\u00e5g\u00e5r visas i huvudet, oavsett vilken vy man st\u00e5r i: vad som g\u00f6rs, vilken l\u00e5t i ordningen och hur l\u00e5ngt det kommit.
+  function jobbVisa() {
+    let txt = "", p = 0;
+    if (S.batchPagar) {
+      const b = S.tracks.filter((t) => t.batch && (t.batch.state === "vantar" || t.batch.state === "run" || t.batch.state === "done" || t.batch.state === "fel"));
+      const kvar = b.filter((t) => t.batch.state === "vantar" || t.batch.state === "run");
+      const n = S.torr ? Math.max(S.torrAntal || 0, kvar.length) : b.length, klara = Math.max(0, n - kvar.length);
+      const nu = kvar.find((t) => t.batch.state === "run");
+      p = n ? Math.min(1, (klara + (nu ? nu.batch.p || 0 : 0)) / n) : 0;
+      txt = (S.torr ? "ANALYZING" : "BATCH EXPORT") + "  \u00b7  " + Math.min(n, klara + 1) + " / " + n + "  \u00b7  " + Math.round(p * 100) + " %";
+    } else if (S.exporterar) { p = S.expP || 0; txt = "EXPORTING  \u00b7  " + Math.round(p * 100) + " %"; }
+    const j = $("#jobb");
+    j.hidden = !txt; document.documentElement.toggleAttribute("data-jobb", !!txt);
+    if (txt) { j.querySelector("b").textContent = txt; j.querySelector("i").style.width = (p * 100).toFixed(1) + "%"; }
+    const e2 = $("#exp2");
+    if (S.batchPagar && !S.torr) e2.textContent = Math.round(p * 100) + " %";
   }
   document.addEventListener("pointerdown", (e) => { if (!e.target.closest("#meny")) $("#meny").classList.remove("on"); });
 
@@ -1036,12 +1067,14 @@
     document.querySelectorAll("#ab button").forEach((b) => { b.classList.toggle("on", Number(b.dataset.v) === hor); if (b.dataset.v === "2") b.hidden = !harRef; });
     $("#ref").classList.toggle("on", !!S.ref); $("#ref").disabled = !S.tracks.some((x) => !x.err);
     $("#bits").textContent = S.bits + " BIT";
+    $("#fade").textContent = fadeNu().kort; $("#fade").classList.toggle("on", fadeNu().fin + fadeNu().fut > 0);
     $("#match").classList.toggle("on", S.match);
     $("#preset").disabled = !ok; $("#auto").disabled = !ok || !!S.autoPagar || !!S.exporterar;
     $("#auto").textContent = S.autoPagar ? "AUTO " + Math.round((S.autoP || 0) * 100) + " %" : "AUTO";
     $("#angra").hidden = !(ok && S.angra && S.angra.id === t.id);
     $("#batch").disabled = !!S.batchPagar || !S.tracks.some((x) => !x.err);
-    $("#batch").textContent = S.batchPagar ? "BATCH \u2026" : "BATCH";
+    $("#bexp").disabled = !!S.batchPagar || !!S.exporterar || !S.tracks.some((x) => !x.err); $("#bexp2").disabled = $("#bexp").disabled;
+    jobbVisa();
     $("#exp").textContent = S.exporterar ? "EXPORTING " + Math.round((S.expP || 0) * 100) + " %" : "EXPORT";
     ritaLista(); ritaKedja(); ritaPanel();
   }
@@ -1072,14 +1105,16 @@
   $("#add").onclick = () => Bridge.send({ t: "add" });
   document.querySelectorAll("#ab button").forEach((b) => (b.onclick = () => sattHor(Number(b.dataset.v))));
   $("#ref").onclick = (e) => { e.stopPropagation(); refMeny(e.currentTarget); };
+  $("#fade").onclick = (e) => { e.stopPropagation(); oppnaMeny(e.currentTarget, [{ rubrik: "FADE IN AND OUT ON THE EXPORTED FILE" }].concat(FADE.map((f) => ({ t: f.namn, s: f.s, f: () => { S.spar.fade = f.namn; spara(); ritaAllt(); } })))); };
   $("#bits").onclick = () => { S.bits = S.bits === 24 ? 16 : 24; spara(); ritaAllt(); };
   $("#match").onclick = () => { S.match = !S.match; Bridge.send({ t: "match", on: S.match }); spara(); ritaAllt(); };
   $("#nolla").onclick = () => Bridge.send({ t: "reset" });
   $("#preset").onclick = (e) => { e.stopPropagation(); if (S.cur && S.cur.ok) presetMeny(e.currentTarget); };
   $("#auto").onclick = (e) => { e.stopPropagation(); if (S.cur && S.cur.ok && !S.autoPagar) autoMeny(e.currentTarget); };
-  $("#batch").onclick = (e) => { e.stopPropagation(); if (!S.batchPagar) batchMeny(e.currentTarget); };
+  $("#batch").onclick = (e) => { e.stopPropagation(); if (!S.batchPagar) importMeny(e.currentTarget); };
+  $("#bexp").onclick = (e) => { e.stopPropagation(); if (!S.batchPagar) exportMeny(e.currentTarget); };
   $("#angra").onclick = () => { const t = S.cur, a = S.angra; if (!t || !t.ok || !a || a.id !== t.id) return; S.angra = null; t.mods = a.mods; S.vald = Math.min(S.vald, Math.max(0, t.mods.length - 1)); kedjaTillMotor(); spara(); ritaAllt(); };
-  $("#exp").onclick = () => { if (!S.cur || !S.cur.ok || S.exporterar) return; S.exporterar = true; S.expP = 0; Bridge.send({ t: "export", bits: S.bits }); ritaAllt(); };
+  $("#exp").onclick = () => { if (!S.cur || !S.cur.ok || S.exporterar) return; S.exporterar = true; S.expP = 0; Bridge.send(fadeMed({ t: "export", bits: S.bits })); ritaAllt(); };
   function sattTema(t) { document.documentElement.dataset.tema = t; S.spar.tema = t; prickar($("#ver"), "MASTER " + S.version); }
   $("#tema").onclick = () => { sattTema(document.documentElement.dataset.tema === "mork" ? "ljus" : "mork"); spara(); };
   // ---------------------------------------------------------------------------------------- flikarna (kompakt l\u00e4ge)
@@ -1091,6 +1126,7 @@
   document.querySelectorAll("#flikar button[data-flik]").forEach((b) => (b.onclick = () => sattFlik(b.dataset.flik)));
   $("#play2").onclick = () => $("#play").click();
   $("#exp2").onclick = () => $("#exp").click();
+  $("#bexp2").onclick = (e) => { e.stopPropagation(); if (!S.batchPagar) exportMeny(e.currentTarget); };
   const kompakt = () => window.matchMedia("(max-width: 1000px)").matches;
   sattFlik(kompakt() ? "lat" : "mitt");
   // ---------------------------------------------------------------------------------------- sidoremsan (iPhone Duo)
@@ -1176,7 +1212,7 @@
   Bridge.on.m = (m) => { S.m = m; histIn(); };
   Bridge.on.full = (m) => { if (!S.cur || m.id !== S.cur.id) return; S.full = m.state === "done" ? m : Object.assign({}, S.full || {}, { state: "run", p: m.p }); };
   Bridge.on.exp = (m) => {
-    if (m.state === "run") { S.expP = m.p; $("#exp").textContent = "EXPORTING " + Math.round(m.p * 100) + " %"; $("#exp2").textContent = Math.round(m.p * 100) + " %"; return; }
+    if (m.state === "run") { S.expP = m.p; $("#exp").textContent = "EXPORTING " + Math.round(m.p * 100) + " %"; $("#exp2").textContent = Math.round(m.p * 100) + " %"; jobbVisa(); return; }
     S.exporterar = false; ritaAllt();
     if (m.state === "done") toast("Exported " + m.namn + "  \u00b7  " + m.bits + " bit, " + m.fs / 1000 + " kHz  \u00b7  " + lu(m.lufs, "LUFS") + ", " + lu(m.tp, "dBTP"), 9000);
     else if (m.state === "fel") toast("Export failed: " + (m.fel || ""));   // "avbrutet" (man stängde spara-rutan) säger inget
@@ -1199,7 +1235,7 @@
   Bridge.on.batch = (m) => {
     if (m.state === "klar") {
       S.batchPagar = false;
-      if (m.torr || S.torr) { S.torr = false; ritaAllt(); if (m.antal && !KO.length) toast("AUTO  \u00b7  " + m.antal + " track" + (m.antal === 1 ? " is" : "s are") + " analyzed and set. Listen and tweak, then EXPORT or BATCH. UNDO takes the old chain back.", 9000); pumpa(); return; }
+      if (m.torr || S.torr) { S.torr = false; ritaAllt(); if (m.antal && !KO.length) toast("AUTO  \u00b7  " + m.antal + " track" + (m.antal === 1 ? " is" : "s are") + " analyzed and set. Listen and tweak, then EXPORT or BATCH EXPORT. UNDO takes the old chain back.", 9000); pumpa(); return; }
       if (m.avbrutet) { S.tracks.forEach((t) => { if (t.batch && t.batch.state === "vantar") t.batch = null; }); ritaAllt(); return; }   // man stängde mapprutan
       ritaAllt();
       const fel = S.tracks.filter((t) => t.batch && t.batch.state === "fel").length;
@@ -1209,6 +1245,7 @@
     }
     const t = S.tracks.find((x) => x.id === m.id); if (!t) return;
     t.batch = m.state === "run" ? { state: "run", p: m.p } : m;
+    jobbVisa();
     if (m.state === "done" && m.mods) {   // AUTO i batch: låten får den kedjan, så att den finns där när man öppnar låten
       S.spar.kedjor[t.nyckel] = modsFran(m.mods).map((x) => ({ typ: x.typ, on: x.on, pos: x.pos, p: x.p.slice() }));
       if (!S.spar.autoK) S.spar.autoK = {};

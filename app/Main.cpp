@@ -77,7 +77,10 @@ std::shared_ptr<Lat> lasFil(juce::AudioFormatManager& format, const juce::File& 
 
 // skriver en WAV (16 bitar: med dither). Först till en fil bredvid, sedan namnbyte, så att en halv fil aldrig
 // ligger kvar under rätt namn. Ger en feltext, eller tomt när det gick bra.
+// toning vid export, i sekunder (0 = ingen): sätts av gränssnittet när en export eller batchexport startas
+static std::atomic<float> gFadeIn { 0.0f }, gFadeUt { 0.0f };
 juce::String skrivWav(const juce::File& mal, juce::AudioBuffer<float>& ut, double fs, int bits) {
+    if (gFadeIn.load() > 0 || gFadeUt.load() > 0) bm::tona(ut.getWritePointer(0), ut.getWritePointer(1), ut.getNumSamples(), fs, gFadeIn.load(), gFadeUt.load());
     if (bits == 16) { uint32_t st = (uint32_t)juce::Time::currentTimeMillis() | 1u; bm::ditra16(ut.getWritePointer(0), ut.getNumSamples(), st); bm::ditra16(ut.getWritePointer(1), ut.getNumSamples(), st); }
     // I App Store-bygget (sandlådan) får appen bara skriva till just den fil man valde, inte bredvid den:
     // går det inte att skapa filen bredvid skrivs den i temp-mappen och kopieras sedan dit.
@@ -477,7 +480,7 @@ private:
         else if (t == "match") motor.sattMatch((bool)m["on"]);
         else if (t == "reset") motor.nollaMatare();
         else if (t == "visa") visaPlats = m["s"].isVoid() ? -1 : (int)m["s"];
-        else if (t == "export") exportera((int)m["bits"] == 16 ? 16 : 24);
+        else if (t == "export") { gFadeIn = (float)(double)m["fadeIn"]; gFadeUt = (float)(double)m["fadeUt"]; exportera((int)m["bits"] == 16 ? 16 : 24); }
         else if (t == "auto") korAuto((double)m["lufs"], (double)m["tak"]);
         else if (t == "batch") batch(m);
         else if (t == "kurva") {
@@ -851,6 +854,7 @@ private:
             lista->push_back(std::move(b));
         }
         const int bits = (int)m["bits"] == 16 ? 16 : 24;
+        if (!(bool)m["torr"]) { gFadeIn = (float)(double)m["fadeIn"]; gFadeUt = (float)(double)m["fadeUt"]; }
         // torr = bara analys: AUTO ställer varje låts kedja, ingenting skrivs till disk (ingen mapp behövs)
         const bool torr = (bool)m["torr"];
         auto kor = [this, lista, bits, torr](const juce::File& mapp) {

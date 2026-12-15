@@ -173,12 +173,14 @@ function modsTillKedja(mods) {
   return { slots, order: [0, 1, 2, 3, 4, 5, 6, 7] };
 }
 // kör kedjan och ger en färdig WAV; null om ett nyare jobb tog över
+let fadeIn = 0, fadeUt = 0;   // toning vid export, i sekunder (0 = ingen); sätts av meddelandet som startar exporten
 async function exportera(kedja, bits, min, framsteg) {
   const ul = e.mm_alloc(N), ur = e.mm_alloc(N);
   if (!ul || !ur) { if (ul) e.mm_free(ul); if (ur) e.mm_free(ur); throw new Error("Not enough memory to export this file."); }
   try {
     const res = await kor(kedja, ul, ur, min, framsteg);
     if (!res) return null;
+    if (fadeIn > 0 || fadeUt > 0) e.mm_tona(ul, ur, N, fs, fadeIn, fadeUt);
     if (bits === 16) { e.mm_ditra16(ul, N); e.mm_ditra16(ur, N); }
     const wav = skrivWav(f32(ul, N), f32(ur, N), fs, bits === 16 ? 16 : 24);
     return { wav, res };
@@ -208,6 +210,7 @@ onmessage = async (ev) => {
       if (res) postMessage({ t: "full", id: m.id, state: "done", p: 1, ...res });
       return;
     }
+    if (m.t === "export" || m.t === "batch1") { fadeIn = +m.fadeIn || 0; fadeUt = +m.fadeUt || 0; }
     if (m.t === "export") {
       if (!N) return;
       const min = ++omgang;
@@ -227,7 +230,7 @@ onmessage = async (ev) => {
       const min = ++omgang;
       const buf = m.buf || (m.ljud ? null : await m.fil.arrayBuffer());
       const ljud = m.ljud || lasWav(buf) || lasAiff(buf);
-      if (!ljud) { postMessage({ t: "avkoda", id: m.id, buf, batch: { kedjaMods: m.kedjaMods, auto: m.auto, bits: m.bits } }, [buf]); return; }
+      if (!ljud) { postMessage({ t: "avkoda", id: m.id, buf, batch: { kedjaMods: m.kedjaMods, auto: m.auto, bits: m.bits, fadeIn: m.fadeIn, fadeUt: m.fadeUt } }, [buf]); return; }
       laddaLjud(ljud);
       const steg = (a, b) => (p) => postMessage({ t: "batch1", id: m.id, state: "run", p: a + (b - a) * p });
       let mods = m.kedjaMods, lufsIn = null;

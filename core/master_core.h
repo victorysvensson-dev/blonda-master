@@ -334,6 +334,18 @@ private:
     long long N = 0, i = 0; int lat = 0;
 };
 
+// ---------------------------------------------------------------------------------------- toning vid export
+// Tonar in början och ut slutet av den färdiga mastern (mjuk S-kurva, halv cosinus). Längderna är i sekunder;
+// 0 = ingen toning. In- och uttoning får tillsammans aldrig bli längre än låten: då kortas båda lika mycket.
+inline void tona(float* l, float* r, long long n, double fs, double inSek, double utSek) {
+    if (n <= 0 || fs <= 0) return;
+    long long a = (long long)(std::max(0.0, inSek) * fs + 0.5), b = (long long)(std::max(0.0, utSek) * fs + 0.5);
+    if (a + b > n) { const double k = (double)n / (double)(a + b); a = (long long)(a * k); b = (long long)(b * k); }
+    const double pi = 3.14159265358979323846;
+    for (long long i = 0; i < a; ++i) { const float g = (float)(0.5 - 0.5 * std::cos(pi * (double)i / (double)a)); l[i] *= g; r[i] *= g; }
+    for (long long i = 0; i < b; ++i) { const float g = (float)(0.5 - 0.5 * std::cos(pi * (double)i / (double)b)); l[n - 1 - i] *= g; r[n - 1 - i] *= g; }
+}
+
 // ---------------------------------------------------------------------------------------- 16 bitar med dither
 // TPDF-dither (triangelfördelat brus, ±1 steg) och avrundning till 16-bitarssteg. Resultatet är flyttal på rutnätet.
 inline void ditra16(float* x, long long n, uint32_t& tillstand) {

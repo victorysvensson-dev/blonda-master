@@ -7,6 +7,12 @@ Steg ett (den här versionen) är fristående: man lägger in egna ljudfiler. Po
 Steg två blir synken: inskickade låtar och demos listas i programmet, och mastern sparas som en egen version
 bredvid originalet (originalet skrivs aldrig över), för admin och editors.
 
+## 0.12.0
+- BATCH är uppdelad i två knappar. BATCH IMPORT i låtlistan låter AUTO analysera alla låtar och sätta deras kedjor (inget exporteras). BATCH EXPORT ligger bredvid EXPORT och skriver alla låtar till en mapp.
+- Det som pågår syns nu i huvudet i alla vyer: export, batchexport och analys visas som en gul bricka med vilken låt i ordningen och procent, och en gul linje växer längs huvudets underkant.
+- iPhone Duo: EXPORT och BATCH EXPORT ligger i sidoremsan.
+- FADE (bredvid 24 BIT): tonar in början och ut slutet av den exporterade filen. OFF, SHORT (0,01 s in / 0,05 s ut, tar bara bort klick), GENTLE (0,1 s / 2 s) eller LONG (0,5 s / 5 s). Gäller EXPORT och BATCH EXPORT, inte uppspelningen. Valet sparas.
+
 ## 0.11.2
 - Utfällt läge: den lilla mätaren i kedjans brickor (t.ex. RESONANCE) låg på texten under modulnamnet. Texten har flyttats upp så att mätaren får egen plats under den.
 

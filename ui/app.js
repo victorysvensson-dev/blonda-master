@@ -466,13 +466,28 @@
         mods: modsUt(t === S.cur && t.ok ? t.mods : sparadKedja(t.nyckel) || standardKedja()) })),
     };
   }
+  // ny session: listan t\u00f6ms. Kedjorna ligger kvar per l\u00e5t (som alltid), s\u00e5 en l\u00e5t som l\u00e4ggs till igen f\u00e5r tillbaka sin.
+  function nySession() {
+    spara();
+    const n = S.tracks.length;
+    if (S.spelar || (S.m && S.m.v[MV.SPELAR])) Bridge.send({ t: "play", on: false });
+    Bridge.send({ t: "ref", id: null }); Bridge.send({ t: "ab", orig: S.orig, ref: false });
+    S.tracks.slice().forEach((t) => Bridge.send({ t: "remove", id: t.id }));
+    S.tracks = []; S.cur = null; S.full = null; S.m = null; S.loop = null; S.ref = null; S.refHor = false; KO.length = 0;
+    S.sessNamn = ""; S.sessSkydd = {}; S.sessCur = null;
+    if (typeof sattFlik === "function" && kompakt()) sattFlik("lat");
+    ritaAllt();
+    toast("New session  \u00b7  " + n + " track" + (n === 1 ? "" : "s") + " removed from the list. Nothing on disk was touched.", 7000);
+  }
   function sessionMeny(vid) {
-    const n = S.tracks.filter((t) => !t.err).length, upptagen = !!S.batchPagar || !!S.exporterar || !!S.sessP;
+    const n = S.tracks.filter((t) => !t.err).length;
+    const ledig = () => { if (S.batchPagar || S.exporterar || S.sessP) { toast("Wait until what is running is finished (see the top of the window)."); return false; } return true; };
     const rader = [{ rubrik: "SESSION" + (S.sessNamn ? "  \u00b7  " + S.sessNamn : "") }];
-    rader.push({ t: "OPEN SESSION", s: n ? "REPLACES THE " + n + " TRACK" + (n === 1 ? "" : "S") + " IN THE LIST" : "TRACKS, CHAINS AND SETTINGS COME BACK", f: () => { if (!upptagen) Bridge.send({ t: "session_open" }); } });
+    if (n) rader.push({ t: "NEW SESSION", s: "EMPTIES THE LIST  \u00b7  EACH TRACK'S CHAIN IS REMEMBERED IF YOU ADD IT AGAIN", f: () => { if (ledig()) nySession(); } });
+    rader.push({ t: "OPEN SESSION", s: n ? "REPLACES THE " + n + " TRACK" + (n === 1 ? "" : "S") + " IN THE LIST" : "TRACKS, CHAINS AND SETTINGS COME BACK", f: () => { if (ledig()) Bridge.send({ t: "session_open" }); } });
     if (n) {
-      rader.push({ t: "SAVE SESSION", s: "SMALL FILE  \u00b7  THE AUDIO STAYS WHERE IT IS", f: () => { if (!upptagen) Bridge.send({ t: "session_save", audio: false, data: sessionData() }); } });
-      rader.push({ t: "SAVE SESSION WITH AUDIO", s: "ONE FILE WITH THE TRACKS INSIDE  \u00b7  CAN BE MOVED TO ANOTHER DEVICE", f: () => { if (!upptagen) Bridge.send({ t: "session_save", audio: true, data: sessionData() }); } });
+      rader.push({ t: "SAVE SESSION", s: "SMALL FILE  \u00b7  THE AUDIO STAYS WHERE IT IS", f: () => { if (ledig()) Bridge.send({ t: "session_save", audio: false, data: sessionData() }); } });
+      rader.push({ t: "SAVE SESSION WITH AUDIO", s: "ONE FILE WITH THE TRACKS INSIDE  \u00b7  CAN BE MOVED TO ANOTHER DEVICE", f: () => { if (ledig()) Bridge.send({ t: "session_save", audio: true, data: sessionData() }); } });
     }
     oppnaMeny(vid, rader);
   }

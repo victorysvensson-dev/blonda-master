@@ -7,6 +7,9 @@ Steg ett (den här versionen) är fristående: man lägger in egna ljudfiler. Po
 Steg två blir synken: inskickade låtar och demos listas i programmet, och mastern sparas som en egen version
 bredvid originalet (originalet skrivs aldrig över), för admin och editors.
 
+## 0.13.1
+- SESSION > NEW SESSION tömmer hela låtlistan på en gång. Inget på disken rörs, och varje låts kedja ligger kvar: läggs låten till igen får den tillbaka sin kedja.
+
 ## 0.13.0
 - SESSION (uppe till höger): spara och öppna sessioner. En session minns låtlistan, varje låts kedja, vilken låt som var öppen och inställningarna (bitdjup, FADE, AUTO-mål, vågformsval).
 - SAVE SESSION sparar en liten fil utan ljud. Låtarna ligger kvar där de låg; på Mac hittas de igen även i App Store-bygget (med bokmärken som sandlådan godtar). Saknas en låt sägs det, och lägger man till den igen får den tillbaka sin kedja.

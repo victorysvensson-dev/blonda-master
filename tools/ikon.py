@@ -1,11 +1,11 @@
+# Ritar appikonen i samma stil som BLONDA AMALGAMATE: mörk bakgrund och ett rutnät av 23 x 23 prickar.
+# Motivet är det appen gör: originalets vågform (turkos) inuti mastern (gul), som är tätare och avskuren mot ett tak.
 import cairocffi as cairo, math, sys
 BG=(18/255,19/255,20/255); AV=(36/255,38/255,41/255); TU=(63/255,169/255,163/255); GU=(233/255,197/255,74/255)
 N=23
 # halva höjden i prickar per kolumn (runt mittraden). Mastern: tät och jämn, avskuren mot ett tak. Originalet: lägre och spretigare.
 M=[3,5,7,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,7,5,3]
 O=[1,2,3,5,3,2,4,6,4,2,3,5,7,5,3,2,4,6,4,2,3,2,1]
-def rita(ctx, x0, y0, sida):
-    steg = sida*(884.5-139.5+ (160-139))/1024/ (N-1+ (21/32.9))   # ej använd
 def bild(vag, rundad):
     S=1024; surf=cairo.ImageSurface(cairo.FORMAT_ARGB32,S,S); c=cairo.Context(surf)
     if rundad:

@@ -7,6 +7,9 @@ Steg ett (den här versionen) är fristående: man lägger in egna ljudfiler. Po
 Steg två blir synken: inskickade låtar och demos listas i programmet, och mastern sparas som en egen version
 bredvid originalet (originalet skrivs aldrig över), för admin och editors.
 
+## 0.13.2
+- Ny appikon i samma stil som BLONDA AMALGAMATE: mörk bakgrund och ett rutnät av prickar. Motivet är originalets vågform (turkos) inuti mastern (gul), som är tätare och avskuren mot ett tak. Ritas av tools/ikon.py.
+
 ## 0.13.1
 - SESSION > NEW SESSION tömmer hela låtlistan på en gång. Inget på disken rörs, och varje låts kedja ligger kvar: läggs låten till igen får den tillbaka sin kedja.
 

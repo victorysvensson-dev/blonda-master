@@ -109,13 +109,19 @@
     if (t && t.ok) S.spar.kedjor[t.nyckel] = t.mods.map((m) => ({ typ: m.typ, on: m.on, pos: m.pos, p: m.p.slice() }));
     S.spar.match = S.match; S.spar.bits = S.bits;
     clearTimeout(sparT);
-    sparT = setTimeout(() => {
+    sparT = setTimeout(sparaNu, 500);
+  }
+  // skriver genast (inst\u00e4llningar som RATE och FADE f\u00e5r inte tappas om sidan laddas om inom en halv sekund)
+  function sparaNu() {
+    clearTimeout(sparT); sparT = 0;
+    {
       const k = Object.keys(S.spar.kedjor);   // håll listan rimlig: de 300 senaste låtarna
       if (k.length > 300) k.slice(0, k.length - 300).forEach((n) => delete S.spar.kedjor[n]);
       if (S.spar.autoK) Object.keys(S.spar.autoK).forEach((n) => { if (!S.spar.kedjor[n]) delete S.spar.autoK[n]; });
       Bridge.send({ t: "store", json: JSON.stringify(S.spar) });
-    }, 500);
+    }
   }
+  window.addEventListener("pagehide", () => { if (sparT) sparaNu(); });
   // Har man sj\u00e4lv r\u00f6rt l\u00e5tens kedja? Nej om ingen finns sparad, om den \u00e4r den enkla kedjan fr\u00e5n b\u00f6rjan, eller om
   // den \u00e4r precis den AUTO senast st\u00e4llde. Bara kedjor man sj\u00e4lv har \u00e4ndrat skyddas n\u00e4r l\u00e5ten l\u00e4ggs till igen.
   const kedjeTxt = (lista) => JSON.stringify((lista || []).map((m) => [m.typ, m.on !== false, m.pos, (m.p || []).map((v) => Math.round(v * 1000) / 1000)]));
@@ -305,8 +311,8 @@
     b.onpointercancel = (e) => slut(e, true);
   }
   // meny vid en knapp. rader: { rubrik } | { t, s, f, bort } | { inmatning, knapp, f(text) }
-  function oppnaMeny(vid, rader) {
-    const m = $("#meny"); m.textContent = "";
+  function oppnaMeny(vid, rader, tat) {
+    const m = $("#meny"); m.textContent = ""; m.classList.toggle("tat", !!tat);
     const stang = () => m.classList.remove("on");
     rader.forEach((r) => {
       if (r.rubrik) { m.appendChild(el("div", "mr", r.rubrik)); return; }
@@ -317,7 +323,7 @@
         b.onclick = kor; inp.onkeydown = (e) => { e.stopPropagation(); if (e.key === "Enter") kor(); if (e.key === "Escape") stang(); };
         d.appendChild(inp); d.appendChild(b); m.appendChild(d); return;
       }
-      const b = el("button", "", r.t); if (r.s) b.appendChild(el("span", "", r.s));
+      const b = el("button", r.pa ? "pa" : "", r.t); if (r.s) b.appendChild(el("span", "", r.s));
       b.onclick = () => { stang(); r.f(); };
       if (r.bort) {
         const d = el("div", "rad2"), x = el("button", "bort"); x.innerHTML = '<svg class="ic s" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>'; x.title = "Delete this preset";
@@ -410,8 +416,16 @@
     { namn: "GENTLE", kort: "FADE GENTLE", s: "IN 0.1 S  \u00b7  OUT 2 S", fin: 0.1, fut: 2 },
     { namn: "LONG", kort: "FADE LONG", s: "IN 0.5 S  \u00b7  OUT 5 S", fin: 0.5, fut: 5 },
   ];
+  // Samplingsfrekvens vid export: samma som l\u00e5ten, eller omsamplad till 44,1 / 48 kHz (f\u00f6re kedjan, s\u00e5 att taket f\u00f6r toppar h\u00e5ller).
+  const RATE = [
+    { namn: "SAME", kort: "RATE SAME", s: "THE FILE KEEPS THE TRACK'S OWN SAMPLE RATE", fs: 0 },
+    { namn: "44.1", kort: "RATE 44.1", s: "CD AND MOST DISTRIBUTORS", fs: 44100 },
+    { namn: "48", kort: "RATE 48", s: "VIDEO AND BROADCAST", fs: 48000 },
+  ];
+  const rateNu = () => RATE.find((r) => r.namn === S.spar.rate) || RATE[0];
   const fadeNu = () => FADE.find((f) => f.namn === S.spar.fade) || FADE[0];
-  const fadeMed = (o) => { const f = fadeNu(); o.fadeIn = f.fin; o.fadeUt = f.fut; return o; };
+  const filKort = () => S.bits + " BIT" + (rateNu().fs ? " \u00b7 " + rateNu().namn : "") + (fadeNu().fin + fadeNu().fut > 0 ? " \u00b7 FADE" : "");
+  const fadeMed = (o) => { const f = fadeNu(); o.fadeIn = f.fin; o.fadeUt = f.fut; o.fs = rateNu().fs; return o; };
   const KO = [];
   const malMed = (namn) => MAL.find((m) => m.namn === namn) || null;
   const autoIn = () => (S.spar.autoIn === "OFF" ? null : malMed(S.spar.autoIn) || MAL[0]);   // m\u00e5let f\u00f6r nya l\u00e5tar (fr\u00e5n b\u00f6rjan SPOTIFY)
@@ -445,7 +459,7 @@
       ritaAllt();
     };
     const n = S.tracks.filter((t) => !t.err).length;
-    const rader = [{ rubrik: "EXPORT ALL " + n + " TRACKS  \u00b7  " + S.bits + " BIT  \u00b7  " + fadeNu().kort }];
+    const rader = [{ rubrik: "EXPORT ALL " + n + " TRACKS  \u00b7  " + S.bits + " BIT  \u00b7  " + rateNu().kort + "  \u00b7  " + fadeNu().kort }];
     rader.push({ t: "EACH TRACK'S OWN CHAIN", s: "AS SET BY AUTO OR TWEAKED PER TRACK", f: () => start({}) });
     rader.push({ rubrik: "OR EXPORT WITH THE SAME PRESET ON ALL" });
     FABRIK.forEach((f) => rader.push({ t: f.namn, s: f.vad, f: () => start({ mods: () => fabrikMods(f) }) }));
@@ -460,7 +474,7 @@
     spara();
     return {
       app: "BLONDA MASTER", v: 1, saved: new Date().toISOString(),
-      settings: { bits: S.bits, fade: fadeNu().namn, autoIn: S.spar.autoIn || "SPOTIFY", vagVisa: S.spar.vagVisa || "b", match: S.match },
+      settings: { bits: S.bits, fade: fadeNu().namn, rate: rateNu().namn, autoIn: S.spar.autoIn || "SPOTIFY", vagVisa: S.spar.vagVisa || "b", match: S.match },
       cur: S.cur ? S.tracks.filter((t) => !t.err).indexOf(S.cur) : -1,
       tracks: S.tracks.filter((t) => !t.err).map((t) => ({ id: t.id, name: t.name, nyckel: t.nyckel, egen: !orord(t.nyckel),
         mods: modsUt(t === S.cur && t.ok ? t.mods : sparadKedja(t.nyckel) || standardKedja()) })),
@@ -498,6 +512,7 @@
     const st = d.settings || {};
     S.bits = st.bits === 16 ? 16 : 24; S.spar.bits = S.bits;
     if (FADE.some((f) => f.namn === st.fade)) S.spar.fade = st.fade;
+    if (RATE.some((r) => r.namn === st.rate)) S.spar.rate = st.rate;
     if (st.autoIn === "OFF" || malMed(st.autoIn)) S.spar.autoIn = st.autoIn;
     if (st.vagVisa === "m" || st.vagVisa === "o" || st.vagVisa === "b") S.spar.vagVisa = st.vagVisa;
     if (typeof st.match === "boolean") { S.match = st.match; S.spar.match = st.match; }
@@ -1127,8 +1142,7 @@
     const harRef = !!(S.ref && S.ref.state === "done"), hor = S.refHor && harRef ? 2 : S.orig ? 1 : 0;
     document.querySelectorAll("#ab button").forEach((b) => { b.classList.toggle("on", Number(b.dataset.v) === hor); if (b.dataset.v === "2") b.hidden = !harRef; });
     $("#ref").classList.toggle("on", !!S.ref); $("#ref").disabled = !S.tracks.some((x) => !x.err);
-    $("#bits").textContent = S.bits + " BIT";
-    $("#fade").textContent = fadeNu().kort; $("#fade").classList.toggle("on", fadeNu().fin + fadeNu().fut > 0);
+    $("#fil").textContent = filKort(); $("#fil").classList.toggle("on", rateNu().fs > 0 || fadeNu().fin + fadeNu().fut > 0);
     $("#match").classList.toggle("on", S.match);
     $("#preset").disabled = !ok; $("#auto").disabled = !ok || !!S.autoPagar || !!S.exporterar;
     $("#auto").textContent = S.autoPagar ? "AUTO " + Math.round((S.autoP || 0) * 100) + " %" : "AUTO";
@@ -1166,8 +1180,15 @@
   $("#add").onclick = () => Bridge.send({ t: "add" });
   document.querySelectorAll("#ab button").forEach((b) => (b.onclick = () => sattHor(Number(b.dataset.v))));
   $("#ref").onclick = (e) => { e.stopPropagation(); refMeny(e.currentTarget); };
-  $("#fade").onclick = (e) => { e.stopPropagation(); oppnaMeny(e.currentTarget, [{ rubrik: "FADE IN AND OUT ON THE EXPORTED FILE" }].concat(FADE.map((f) => ({ t: f.namn, s: f.s, f: () => { S.spar.fade = f.namn; spara(); ritaAllt(); } })))); };
-  $("#bits").onclick = () => { S.bits = S.bits === 24 ? 16 : 24; spara(); ritaAllt(); };
+  // EN knapp f\u00f6r den exporterade filen (bitdjup, samplingsfrekvens, toning): transporten ska rymmas p\u00e5 en rad \u00e4ven p\u00e5 Duon
+  $("#fil").onclick = (e) => {
+    e.stopPropagation();
+    const satt = (f) => () => { f(); spara(); sparaNu(); ritaAllt(); };
+    oppnaMeny(e.currentTarget, [{ rubrik: "BIT DEPTH" }]
+      .concat([24, 16].map((b) => ({ t: b + " BIT", s: b === 16 ? "WITH DITHER  \u00b7  CD" : "STREAMING AND DISTRIBUTORS", pa: S.bits === b, f: satt(() => { S.bits = b; }) })))
+      .concat([{ rubrik: "SAMPLE RATE" }], RATE.map((r) => ({ t: r.namn === "SAME" ? "SAME AS THE TRACK" : r.namn + " KHZ", s: r.s, pa: rateNu() === r, f: satt(() => { S.spar.rate = r.namn; }) })))
+      .concat([{ rubrik: "FADE IN AND OUT" }], FADE.map((f) => ({ t: f.kort, s: f.s, pa: fadeNu() === f, f: satt(() => { S.spar.fade = f.namn; }) }))), true);
+  };
   $("#match").onclick = () => { S.match = !S.match; Bridge.send({ t: "match", on: S.match }); spara(); ritaAllt(); };
   $("#nolla").onclick = () => Bridge.send({ t: "reset" });
   $("#preset").onclick = (e) => { e.stopPropagation(); if (S.cur && S.cur.ok) presetMeny(e.currentTarget); };

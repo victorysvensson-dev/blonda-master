@@ -82,6 +82,24 @@ std::shared_ptr<Lat> lasFil(juce::AudioFormatManager& format, const juce::File& 
 
 // skriver en WAV (16 bitar: med dither). Först till en fil bredvid, sedan namnbyte, så att en halv fil aldrig
 // ligger kvar under rätt namn. Ger en feltext, eller tomt när det gick bra.
+// samplingsfrekvens vid export (0 = samma som låten): sätts av gränssnittet när en export eller batchexport startas
+static std::atomic<double> gExpFs { 0.0 };
+static double expFsFor(double latFs) { const double v = gExpFs.load(); return (v >= 8000 && v <= 384000 && std::abs(v - latFs) > 0.5) ? v : 0.0; }
+// byter samplingsfrekvens på en inläst låt (före kedjan, så att limiterns tak gäller i den frekvens filen får).
+// framsteg får 0..1 och svarar falskt om jobbet ska avbrytas; då lämnas låten orörd och svaret är falskt.
+static bool omsamplaLat(Lat& l, double tillFs, const std::function<bool(double)>& framsteg) {
+    static const bm::Omsamplare om;
+    const long long n = l.buf.getNumSamples(), nUt = bm::Omsamplare::langd(n, l.fs, tillFs);
+    juce::AudioBuffer<float> ut(2, (int)nUt);
+    const long long bit = 16384;
+    for (long long a = 0; a < nUt; a += bit) {
+        const long long b = std::min(nUt, a + bit);
+        for (int c = 0; c < 2; ++c) om.bit(l.buf.getReadPointer(c), n, l.fs, tillFs, ut.getWritePointer(c), a, b);
+        if (!framsteg((double)b / (double)nUt)) return false;
+    }
+    l.buf = std::move(ut); l.fs = tillFs;
+    return true;
+}
 // toning vid export, i sekunder (0 = ingen): sätts av gränssnittet när en export eller batchexport startas
 static std::atomic<float> gFadeIn { 0.0f }, gFadeUt { 0.0f };
 juce::String skrivWav(const juce::File& mal, juce::AudioBuffer<float>& ut, double fs, int bits) {
@@ -491,7 +509,7 @@ private:
         else if (t == "match") motor.sattMatch((bool)m["on"]);
         else if (t == "reset") motor.nollaMatare();
         else if (t == "visa") visaPlats = m["s"].isVoid() ? -1 : (int)m["s"];
-        else if (t == "export") { gFadeIn = (float)(double)m["fadeIn"]; gFadeUt = (float)(double)m["fadeUt"]; exportera((int)m["bits"] == 16 ? 16 : 24); }
+        else if (t == "export") { gFadeIn = (float)(double)m["fadeIn"]; gFadeUt = (float)(double)m["fadeUt"]; gExpFs = (double)m["fs"]; exportera((int)m["bits"] == 16 ? 16 : 24); }
         else if (t == "auto") korAuto((double)m["lufs"], (double)m["tak"]);
         else if (t == "batch") batch(m);
         else if (t == "kurva") {
@@ -625,6 +643,22 @@ private:
                 juce::Timer::callAfterDelay(1500, [jag, ljud] { if (jag != nullptr) jag->sessionLas(ljud, "ljud", false); });   // 2, 0
                 juce::Timer::callAfterDelay(3000, [jag, latt, ett] { if (jag != nullptr) { ett.deleteFile(); jag->sessionLas(latt, "latt", false); } });   // 1, 1
                 juce::Timer::callAfterDelay(4500, [jag, ljud] { if (jag != nullptr) jag->sessionLas(ljud, "ljud", false); });   // 2, 0
+                // export i annan samplingsfrekvens: provlåten (48 kHz) ska komma ut i 44,1 kHz och vara lika lång i tid
+                juce::Timer::callAfterDelay(7000, [jag] {
+                    if (jag == nullptr) return;
+                    if (jag->lat == nullptr) { printf("EXP   FEL: ingen lat ar oppen\n"); fflush(stdout); return; }
+                    const auto ut = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("sesstest").getChildFile("exp441.wav");
+                    const int n0 = jag->lat->buf.getNumSamples(); const double fs0 = jag->lat->fs;
+                    gExpFs = 44100.0; gFadeIn = 0; gFadeUt = 0; jag->exporteraTill(ut, 24, false);
+                    juce::Timer::callAfterDelay(3000, [ut, n0, fs0] {
+                        gExpFs = 0.0;
+                        juce::AudioFormatManager fm; fm.registerBasicFormats();
+                        std::unique_ptr<juce::AudioFormatReader> r(fm.createReaderFor(ut));
+                        if (r == nullptr) printf("EXP   FEL: filen gick inte att lasa\n");
+                        else printf("EXP   %d Hz -> %d Hz, %d -> %d sampel (vantat %d), %d bitar\n", (int)fs0, (int)r->sampleRate, n0, (int)r->lengthInSamples, (int)std::llround(n0 * 44100.0 / fs0), (int)r->bitsPerSample);
+                        fflush(stdout);
+                    });
+                });
             });
         });
     }
@@ -874,7 +908,7 @@ private:
     }
 
     // kör hela låten genom kedjan i bakgrunden. ut == nullptr: bara mätning. Ger false om jobbet avbröts.
-    bool korAllt(bm::Offline& off, const Lat& l, juce::AudioBuffer<float>* ut, int min, const char* typ, float* toppar = nullptr) {
+    bool korAllt(bm::Offline& off, const Lat& l, juce::AudioBuffer<float>* ut, int min, const char* typ, float* toppar = nullptr, double p0 = 0.0) {
         const int n = l.buf.getNumSamples();
         off.start(l.buf.getReadPointer(0), l.buf.getReadPointer(1), n, ut ? ut->getWritePointer(0) : nullptr, ut ? ut->getWritePointer(1) : nullptr);
         if (toppar) { off.sattToppar(toppar, kToppar); off.sattSnitt(true); }
@@ -882,7 +916,7 @@ private:
         const auto id = l.id;
         double senast = 0;
         while (!off.klar()) {
-            const double p = (double)off.steg(32768) / (double)off.totalt();
+            const double p = p0 + (1.0 - p0) * (double)off.steg(32768) / (double)off.totalt();
             if (min != omgang.load()) return false;
             const double nu = juce::Time::getMillisecondCounterHiRes();
             if (nu - senast > 60) {
@@ -949,15 +983,30 @@ private:
     void exporteraTill(const juce::File& mal, int bits, bool sedanValj) {
         analysOm = 0; exporterar = true;
         const int min = ++omgang;
-        auto l = lat;
+        std::shared_ptr<const Lat> l = lat;
+        const double nyFs = expFsFor(l->fs);
         auto off = std::make_shared<bm::Offline>();
-        off->m.forbered(l->fs); off->m.kopieraInstallningar(motor);
+        off->m.forbered(nyFs > 0 ? nyFs : l->fs); off->m.kopieraInstallningar(motor);
         juce::Component::SafePointer<Huvud> jag(this);
-        pool.addJob([this, jag, l, off, min, bits, mal, sedanValj] {
-            juce::AudioBuffer<float> ut(2, l->buf.getNumSamples());
+        pool.addJob([this, jag, l, off, min, bits, mal, sedanValj, nyFs]() mutable {
             juce::String felText;
-            if (!korAllt(*off, *l, &ut, min, "exp")) felText = "Interrupted.";
-            else felText = skrivWav(mal, ut, l->fs, bits);
+            double p0 = 0.0;
+            if (nyFs > 0) {   // annan samplingsfrekvens: en omsamplad kopia av låten körs genom kedjan (den öppna låten rörs inte)
+                auto kopia = std::make_shared<Lat>(*l);
+                const auto id = l->id; double senast = 0;
+                const bool ok = omsamplaLat(*kopia, nyFs, [&](double p) {
+                    if (min != omgang.load()) return false;
+                    const double nu = juce::Time::getMillisecondCounterHiRes();
+                    if (nu - senast > 60) { senast = nu; juce::MessageManager::callAsync([jag, id, p, min] { if (jag == nullptr || min != jag->omgang.load()) return; auto o = medd("exp"); o->setProperty("id", id); o->setProperty("state", "run"); o->setProperty("p", 0.4 * p); jag->skicka(o.get()); }); }
+                    return true;
+                });
+                if (!ok) felText = "Interrupted."; else { l = kopia; p0 = 0.4; }
+            }
+            juce::AudioBuffer<float> ut(2, l->buf.getNumSamples());
+            if (felText.isEmpty()) {
+                if (!korAllt(*off, *l, &ut, min, "exp", nullptr, p0)) felText = "Interrupted.";
+                else felText = skrivWav(mal, ut, l->fs, bits);
+            }
             const double lufs = off->m.mat.ls.integrerad(), tp = bm::lin2db(off->m.mat.tpMax), lra = off->m.mat.ls.lra();
             juce::MessageManager::callAsync([jag, l, felText, lufs, tp, lra, bits, mal, sedanValj] {
                 if (jag == nullptr) return;
@@ -1119,7 +1168,7 @@ private:
             lista->push_back(std::move(b));
         }
         const int bits = (int)m["bits"] == 16 ? 16 : 24;
-        if (!(bool)m["torr"]) { gFadeIn = (float)(double)m["fadeIn"]; gFadeUt = (float)(double)m["fadeUt"]; }
+        if (!(bool)m["torr"]) { gFadeIn = (float)(double)m["fadeIn"]; gFadeUt = (float)(double)m["fadeUt"]; gExpFs = (double)m["fs"]; }
         // torr = bara analys: AUTO ställer varje låts kedja, ingenting skrivs till disk (ingen mapp behövs)
         const bool torr = (bool)m["torr"];
         auto kor = [this, lista, bits, torr](const juce::File& mapp) {
@@ -1141,6 +1190,9 @@ private:
                     juce::String felText;
                     auto l = lasFil(format, b.fil, felText);
                     if (!l) { batchSkicka(id, "fel", [felText](juce::DynamicObject& o) { o.setProperty("fel", felText); }); continue; }
+                    if (const double nyFs = torr ? 0.0 : expFsFor(l->fs); nyFs > 0) {   // annan samplingsfrekvens i de exporterade filerna
+                        if (!omsamplaLat(*l, nyFs, [&](double) { return !stang.load(); })) return;
+                    }
                     const int n = l->buf.getNumSamples();
                     const float* il = l->buf.getReadPointer(0); const float* ir = l->buf.getReadPointer(1);
                     std::vector<Mod> mods = b.mods;

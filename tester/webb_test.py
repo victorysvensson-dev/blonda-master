@@ -159,7 +159,7 @@ with sync_playwright() as p:
     krav(m[1] == 1 and m[0] > 44100, "uppspelningen går i 44,1 kHz")
     pg.click("#tema"); pg.wait_for_timeout(700); pg.screenshot(path=f"{UT}/07_mork_musik.png")
     # export 16 bitar med dither
-    pg.click("#bits")
+    pg.click("#fil"); pg.click("#meny button:has-text('16 BIT')")
     with pg.expect_download(timeout=30000) as dl: pg.click("#exp")
     ut = f"{TMP}/ut16.wav"; dl.value.save_as(ut)
     x, fs2, bits2, tag = las_wav(ut)
@@ -168,18 +168,30 @@ with sync_playwright() as p:
     krav(fs2 == 44100 and bits2 == 16 and x.shape == orig.shape, f"export 16 bitar: {fs2} Hz, {x.shape[0]} sampel")
     krav(abs(float(np.sqrt(np.mean(e ** 2))) - 0.5) < 0.05 and float(np.max(np.abs(e))) <= 1.01, f"16 bitar: orörd kedja + dither, felet {float(np.sqrt(np.mean(e ** 2))):.3f} steg effektivt (TPDF: 0,5)")
     # toning vid export: FADE GENTLE tonar in 0,1 s och ut 2 s i den exporterade filen, resten är orört
-    pg.click("#fade"); pg.wait_for_timeout(150); pg.screenshot(path=f"{UT}/07b_fademeny.png"); pg.click("#meny button:has-text('GENTLE')")
+    pg.click("#fil"); pg.wait_for_timeout(150); pg.screenshot(path=f"{UT}/07b_filmeny.png"); pg.click("#meny button:has-text('FADE GENTLE')")
     with pg.expect_download(timeout=30000) as dl: pg.click("#exp")
     utf = f"{TMP}/utfade.wav"; dl.value.save_as(utf)
     xf, fsf, _, _ = las_wav(utf)
     nf = xf.shape[0]; a1, b1 = int(0.1 * fsf), int(2 * fsf)
     mitt = slice(a1 + 10, nf - b1 - 10)
     rms = lambda v: float(np.sqrt(np.mean(v.astype(np.float64) ** 2)))
-    krav(pg.inner_text("#fade") == "FADE GENTLE" and xf.shape == x.shape and float(np.max(np.abs(xf[:3]))) < 2 / 32768 and float(np.max(np.abs(xf[-3:]))) < 2 / 32768
+    krav(pg.inner_text("#fil") == "16 BIT \u00b7 FADE" and xf.shape == x.shape and float(np.max(np.abs(xf[:3]))) < 2 / 32768 and float(np.max(np.abs(xf[-3:]))) < 2 / 32768
          and float(np.max(np.abs(xf[mitt] - x[mitt]))) <= 2.01 / 32768 and rms(xf[nf - b1 // 4:]) < 0.25 * rms(x[nf - b1 // 4:]) and 0.3 * rms(x[nf - b1:nf - b1 // 2]) < rms(xf[nf - b1:nf - b1 // 2]) < rms(x[nf - b1:nf - b1 // 2]),
          f"FADE GENTLE: filen börjar och slutar på noll, tonar ut över 2 s, och mitten är orörd ({nf / fsf:.1f} s)")
-    pg.click("#fade"); pg.wait_for_timeout(150); pg.click("#meny button:has-text('OFF')")
-    krav(pg.inner_text("#fade") == "FADE OFF", "FADE OFF: toningen stängs av igen")
+    pg.click("#fil"); pg.wait_for_timeout(150); pg.click("#meny button:has-text('FADE OFF')")
+    krav(pg.inner_text("#fil") == "16 BIT", "FADE OFF: toningen stängs av igen")
+    # samplingsfrekvens vid export: låten är 44,1 kHz, filen ska bli 48 kHz, lika lång i tid, lika stark och under taket
+    pg.click("#fil"); pg.wait_for_timeout(150); pg.click("#meny button:has-text('48 KHZ')")
+    with pg.expect_download(timeout=120000) as dl: pg.click("#exp")
+    utr = f"{TMP}/utrate.wav"; dl.value.save_as(utr)
+    xr, fsr, _, _ = las_wav(utr)
+    def lufs_ungefar(v, f):   # grov jämförelse av ljudstyrka: effektvärdet i dB (samma signal i två frekvenser ska ge samma)
+        return 20 * np.log10(max(1e-9, float(np.sqrt(np.mean(v.astype(np.float64) ** 2)))))
+    krav(pg.inner_text("#fil") == "16 BIT \u00b7 48" and fsf == 44100 and fsr == 48000 and abs(xr.shape[0] - round(x.shape[0] * 48000 / 44100)) <= 1
+         and abs(lufs_ungefar(xr, fsr) - lufs_ungefar(x, fsf)) < 0.3 and float(np.max(np.abs(xr))) <= 10 ** (-0.9 / 20),
+         f"RATE 48: en låt i 44,1 kHz exporteras i 48 kHz, lika lång i tid, lika stark ({lufs_ungefar(xr, fsr) - lufs_ungefar(x, fsf):+.2f} dB) och under taket ({20 * np.log10(float(np.max(np.abs(xr)))):.2f} dBFS)")
+    pg.click("#fil"); pg.wait_for_timeout(150); pg.click("#meny button:has-text('SAME AS THE TRACK')")
+    krav(pg.inner_text("#fil") == "16 BIT", "RATE SAME: filen får låtens egen frekvens igen")
     # tillbaka till låt ett: kedjan minns
     pg.click("#lista .lat:nth-child(1)")
     pg.wait_for_function("__master.S.cur && __master.S.cur.ok && __master.S.cur.fs === 48000", timeout=20000)
@@ -381,7 +393,7 @@ with sync_playwright() as p:
     KLAR = "__master.S.tracks.length === 2 && __master.S.cur && __master.S.cur.ok && !__master.S.batchPagar && __master.S.full && __master.S.full.state === 'done'"
     sp.wait_for_function(KLAR, timeout=90000); sp.wait_for_timeout(800)
     sp.click("#lista .lat:nth-child(2)"); sp.wait_for_function("__master.S.cur && __master.S.cur.ok && __master.S.cur.name.startsWith('Ton')", timeout=30000)
-    sp.click("#fade"); sp.click("#meny button:has-text('LONG')"); sp.click("#bits")
+    sp.click("#fil"); sp.click("#meny button:has-text('FADE LONG')"); sp.click("#fil"); sp.click("#meny button:has-text('16 BIT')")
     KEDJOR = "JSON.stringify(__master.S.tracks.map(t => [t.name, JSON.stringify(__master.S.spar.kedjor[t.nyckel])]).sort())"
     fore = sp.evaluate(KEDJOR)
     sp.click("#sess"); sp.wait_for_timeout(150); sp.screenshot(path=f"{UT}/30_sessionmeny.png")
@@ -400,7 +412,7 @@ with sync_playwright() as p:
         fc.value.set_files([fil]); sp.wait_for_function("document.querySelector('#toast').textContent.includes('Session opened')", timeout=30000)
     oppna(ljud)
     sp.wait_for_function("__master.S.tracks.length === 2 && __master.S.cur && __master.S.cur.ok", timeout=60000); sp.wait_for_timeout(1500)
-    r = sp.evaluate("({ k: " + KEDJOR + ", auto: !!__master.S.batchPagar || __master.S.tracks.some(t => !!t.batch), cur: __master.S.cur.name, fade: document.querySelector('#fade').textContent, bits: __master.S.bits })")
+    r = sp.evaluate("({ k: " + KEDJOR + ", auto: !!__master.S.batchPagar || __master.S.tracks.some(t => !!t.batch), cur: __master.S.cur.name, fade: 'FADE ' + __master.S.spar.fade, bits: __master.S.bits })")
     krav(r["k"] == fore and not r["auto"] and r["cur"].startswith("Ton") and r["fade"] == "FADE LONG" and r["bits"] == 16, f"session med ljud öppnad i en tom sida: båda låtarna, samma kedjor, samma öppna låt och inställningar, och AUTO körs inte om ({r['cur']}, {r['fade']}, {r['bits']} bit)")
     oppna(latt)
     krav(sp.evaluate("__master.S.tracks.length") == 0 and "2 not found" in sp.inner_text("#toast"), "session utan ljud i webbläsaren: säger att låtarna behöver läggas till igen")
@@ -492,7 +504,11 @@ with sync_playwright() as p:
               return { namn: document.querySelector('.ph .t').textContent, rull: Math.max(m.scrollHeight - m.clientHeight, a.scrollHeight - a.clientHeight, ra ? ra.scrollWidth - ra.clientWidth : 0), ov: o ? Math.round(o.getBoundingClientRect().height) : 0, krock, gon: Math.round(document.querySelector('#gon').getBoundingClientRect().height) }; }"""
             illa = []
             under = p2.evaluate("""() => [...document.querySelectorAll('#kedja .pl8')].filter(t => t.querySelector('.gr') && t.querySelector('.vd')).map(t => Math.round((t.querySelector('.gr').getBoundingClientRect().top - t.querySelector('.vd').getBoundingClientRect().bottom) * 10) / 10)""")
-            if bredd: krav(p2.evaluate("document.querySelector('#transport').getBoundingClientRect().height") < 64, "utfälld Duo på tvären: transporten (med FADE) får plats på en rad")
+            if bredd:
+                # längsta tänkbara text på filknappen: 16 BIT, 44.1 och FADE
+                p2.evaluate("(() => { const S = __master.S, g = [S.bits, S.spar.rate, S.spar.fade]; S.bits = 16; S.spar.rate = '44.1'; S.spar.fade = 'LONG'; document.querySelector('#fil').click(); document.querySelector('#meny .pa').click(); window.__g = g; })()"); p2.wait_for_timeout(150)
+                krav(p2.inner_text("#fil") == "16 BIT \u00b7 44.1 \u00b7 FADE" and p2.evaluate("document.querySelector('#transport').getBoundingClientRect().height") < 64, "utfälld Duo på tvären: transporten får plats på en rad även med längsta texten på filknappen (16 BIT, 44.1, FADE)")
+                p2.evaluate("(() => { const S = __master.S, g = window.__g; S.bits = g[0]; S.spar.rate = g[1]; S.spar.fade = g[2]; document.querySelector('#fil').click(); document.querySelector('#meny .pa').click(); })()"); p2.wait_for_timeout(100)
             krav(len(under) >= 1 and min(under) >= 1, f"utfälld Duo {'på tvären' if bredd else 'på höjden'}: mätaren i kedjans brickor ligger under texten, inte på den {under}")
             for i in range(p2.locator("#kedja .pl8:not(.ny)").count()):
                 p2.locator("#kedja .pl8:not(.ny)").nth(i).click(); p2.wait_for_timeout(150); r = p2.evaluate(MAT)

@@ -273,6 +273,31 @@ int main() {
         double hopp = 0; for (size_t i = 23990; i < 24600; ++i) hopp = std::max(hopp, (double)std::abs(ul[i] - ul[i - 1]));
         krav(hopp < 0.009, "av/på glider över utan knäpp (största språng mellan två sampel %.4f)", hopp);
     }
+    {   // omsampling vid export: 48 -> 44,1 kHz och tillbaka
+        const double fsA = 48000, fsB = 44100; const int n = 48000 * 2;
+        auto ton = [&](double f, double fs, int antal) { std::vector<float> v((size_t)antal); for (int i = 0; i < antal; ++i) v[(size_t)i] = (float)(0.5 * std::sin(2 * kPi * f * i / fs)); return v; };
+        Omsamplare om;
+        auto kor = [&](const std::vector<float>& in, double fi, double fu) { std::vector<float> ut((size_t)Omsamplare::langd((long long)in.size(), fi, fu)); om.bit(in.data(), (long long)in.size(), fi, fu, ut.data(), 0, (long long)ut.size() / 2); om.bit(in.data(), (long long)in.size(), fi, fu, ut.data(), (long long)ut.size() / 2, (long long)ut.size()); return ut; };
+        // mäter en tons nivå och det som inte är tonen (i dB mot tonen), i mitten av signalen
+        auto mat = [&](const std::vector<float>& v, double f, double fs, double& niva, double& rest) {
+            const size_t a = v.size() / 4, b = v.size() * 3 / 4; double sr = 0, si = 0;
+            for (size_t i = a; i < b; ++i) { sr += v[i] * std::cos(2 * kPi * f * i / fs); si += v[i] * std::sin(2 * kPi * f * i / fs); }
+            const double N = (double)(b - a), re = 2 * sr / N, im = 2 * si / N; niva = std::sqrt(re * re + im * im);
+            double e = 0; for (size_t i = a; i < b; ++i) { const double d = v[i] - (re * std::cos(2 * kPi * f * i / fs) + im * std::sin(2 * kPi * f * i / fs)); e += d * d; }
+            rest = 10 * std::log10(std::max(1e-30, e / N) / (niva * niva / 2));
+        };
+        double nv, rs;
+        auto u1 = kor(ton(1000, fsA, n), fsA, fsB); mat(u1, 1000, fsB, nv, rs);
+        krav((long long)u1.size() == 88200 && std::fabs(20 * std::log10(nv / 0.5)) < 0.001 && rs < -100, "omsampling 48 -> 44,1 kHz: ratt langd, 1 kHz haller nivan inom 0,001 dB, och allt annat ligger mer an 100 dB under");
+        auto u2 = kor(ton(19000, fsA, n), fsA, fsB); mat(u2, 19000, fsB, nv, rs);
+        krav(std::fabs(20 * std::log10(nv / 0.5)) < 0.01 && rs < -95, "omsampling 48 -> 44,1 kHz: 19 kHz gar igenom orord (inom 0,01 dB)");
+        auto u3 = kor(ton(23000, fsA, n), fsA, fsB); double topp = 0; for (size_t i = u3.size() / 4; i < u3.size() * 3 / 4; ++i) topp = std::max(topp, (double)std::fabs(u3[i]));
+        krav(20 * std::log10(std::max(1e-12, topp) / 0.5) < -100, "omsampling 48 -> 44,1 kHz: 23 kHz (over den nya gransen) viker inte ner i det horbara, utan dampas mer an 100 dB");
+        auto u4 = kor(ton(1000, fsB, 88200), fsB, fsA); mat(u4, 1000, fsA, nv, rs);
+        krav((long long)u4.size() == 96000 && std::fabs(20 * std::log10(nv / 0.5)) < 0.001 && rs < -100, "omsampling 44,1 -> 48 kHz: ratt langd och ren ton");
+        std::vector<float> tyst(1000, 0.0f); auto u5 = kor(tyst, fsA, fsB); bool noll = true; for (auto x : u5) if (x != 0.0f) noll = false;
+        krav(noll && Omsamplare::langd(1, fsA, fsB) == 1, "omsampling: tystnad forblir tystnad, och en lat pa ett sampel gar inte sonder");
+    }
     {   // toning vid export
         const int n = 48000 * 10; std::vector<float> l(n, 1.0f), r(n, -1.0f);
         tona(l.data(), r.data(), n, 48000, 0.5, 2.0);

@@ -74,7 +74,11 @@ main > section { min-height: 0; min-width: 0; }
 .vval .kn.on { background: var(--ink); color: var(--bg); border-color: var(--ink); }
 #vag:not(.har) .vval { display: none; }
 #vplay, #exp2, #bexp2, #flikar .fs { display: none; }
-#fade.on { border-color: var(--ink); }
+#fil.on { border-color: var(--ink); }
+#meny.tat button { padding: 7px 14px; }
+#meny.tat button span { margin-top: 3px; }
+#meny.tat .mr { padding: 7px 14px 5px; }
+#meny button.pa { box-shadow: inset 3px 0 0 var(--a); }
 /* bara vågformen */
 :root[data-vagfull] header, :root[data-vagfull] main > #lat, :root[data-vagfull] main > #mat, :root[data-vagfull] #mitt > *:not(#vag) { display: none !important; }
 :root[data-vagfull] #app { grid-template-rows: minmax(0, 1fr); }
@@ -319,6 +323,11 @@ header { position: relative; }
   #vag .vkn { transform-origin: right bottom; }
   .grp { flex: 1 1 45%; }
   .ov { height: 200px; }
+}
+/* smala telefoner (under 390 pt): mindre versionstext så att SESSION och temaknappen ryms på loggans rad */
+@media (max-width: 389px) {
+  #ver { width: 134px; height: 13px; margin: 14px 0 15px; }
+  header { gap: 8px; }
 }
 /* utfälld iPhone Duo på tvären (och andra breda, kompakta fönster): allt får plats utan att rulla. Vågformen och
    kedjan är lägre, modulens bild tar den höjd som blir över, rattarna ligger på en rad, och stereobilden i

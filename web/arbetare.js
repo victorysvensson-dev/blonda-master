@@ -174,7 +174,32 @@ function modsTillKedja(mods) {
 }
 // kör kedjan och ger en färdig WAV; null om ett nyare jobb tog över
 let fadeIn = 0, fadeUt = 0;   // toning vid export, i sekunder (0 = ingen); sätts av meddelandet som startar exporten
+let utFs = 0;                 // samplingsfrekvens vid export (0 = samma som låten)
+// Export i en annan samplingsfrekvens: en omsamplad kopia av låten körs genom kedjan (före kedjan, så att limiterns
+// tak gäller i den frekvens filen får). Efteråt ställs allt tillbaka, så att den öppna låten är orörd.
 async function exportera(kedja, bits, min, framsteg) {
+  if (utFs >= 8000 && Math.abs(utFs - fs) > 0.5) {
+    const gl = { pl, pr, N, fs }, n2 = e.mm_oms_langd(N, fs, utFs);
+    const ql = e.mm_alloc(n2), qr = e.mm_alloc(n2);
+    if (!ql || !qr) { if (ql) e.mm_free(ql); if (qr) e.mm_free(qr); throw new Error("Not enough memory to export this file."); }
+    try {
+      let senast = 0;
+      for (let a = 0; a < n2; a += 8192) {
+        const b = Math.min(n2, a + 8192);
+        e.mm_omsampla(gl.pl, gl.N, gl.fs, utFs, ql, a, b); e.mm_omsampla(gl.pr, gl.N, gl.fs, utFs, qr, a, b);
+        const nu = performance.now();
+        if (nu - senast > 40) { senast = nu; framsteg(0.4 * b / n2); await vila(); if (min !== omgang) return null; }
+      }
+      pl = ql; pr = qr; N = n2; fs = utFs; e.mm_init(fs);
+      return await exportera1(kedja, bits, min, (p) => framsteg(0.4 + 0.6 * p));
+    } finally {
+      pl = gl.pl; pr = gl.pr; N = gl.N; fs = gl.fs; e.mm_init(fs);
+      e.mm_free(ql); e.mm_free(qr);
+    }
+  }
+  return exportera1(kedja, bits, min, framsteg);
+}
+async function exportera1(kedja, bits, min, framsteg) {
   const ul = e.mm_alloc(N), ur = e.mm_alloc(N);
   if (!ul || !ur) { if (ul) e.mm_free(ul); if (ur) e.mm_free(ur); throw new Error("Not enough memory to export this file."); }
   try {
@@ -183,7 +208,7 @@ async function exportera(kedja, bits, min, framsteg) {
     if (fadeIn > 0 || fadeUt > 0) e.mm_tona(ul, ur, N, fs, fadeIn, fadeUt);
     if (bits === 16) { e.mm_ditra16(ul, N); e.mm_ditra16(ur, N); }
     const wav = skrivWav(f32(ul, N), f32(ur, N), fs, bits === 16 ? 16 : 24);
-    return { wav, res };
+    return { wav, res, fs };
   } finally { e.mm_free(ul); e.mm_free(ur); }
 }
 
@@ -210,12 +235,12 @@ onmessage = async (ev) => {
       if (res) postMessage({ t: "full", id: m.id, state: "done", p: 1, ...res });
       return;
     }
-    if (m.t === "export" || m.t === "batch1") { fadeIn = +m.fadeIn || 0; fadeUt = +m.fadeUt || 0; }
+    if (m.t === "export" || m.t === "batch1") { fadeIn = +m.fadeIn || 0; fadeUt = +m.fadeUt || 0; utFs = +m.utFs || 0; }
     if (m.t === "export") {
       if (!N) return;
       const min = ++omgang;
       const ut = await exportera(m.kedja, m.bits, min, (p) => postMessage({ t: "exp", id: m.id, state: "run", p }));
-      if (ut) postMessage({ t: "exp", id: m.id, state: "done", p: 1, wav: ut.wav, bits: m.bits === 16 ? 16 : 24, fs, lufs: ut.res.lufs, tp: ut.res.tp, lra: ut.res.lra }, [ut.wav]);
+      if (ut) postMessage({ t: "exp", id: m.id, state: "done", p: 1, wav: ut.wav, bits: m.bits === 16 ? 16 : 24, fs: ut.fs, lufs: ut.res.lufs, tp: ut.res.tp, lra: ut.res.lra }, [ut.wav]);
       return;
     }
     if (m.t === "auto") {
@@ -230,7 +255,7 @@ onmessage = async (ev) => {
       const min = ++omgang;
       const buf = m.buf || (m.ljud ? null : await m.fil.arrayBuffer());
       const ljud = m.ljud || lasWav(buf) || lasAiff(buf);
-      if (!ljud) { postMessage({ t: "avkoda", id: m.id, buf, batch: { kedjaMods: m.kedjaMods, auto: m.auto, bits: m.bits, fadeIn: m.fadeIn, fadeUt: m.fadeUt } }, [buf]); return; }
+      if (!ljud) { postMessage({ t: "avkoda", id: m.id, buf, batch: { kedjaMods: m.kedjaMods, auto: m.auto, bits: m.bits, fadeIn: m.fadeIn, fadeUt: m.fadeUt, utFs: m.utFs } }, [buf]); return; }
       laddaLjud(ljud);
       const steg = (a, b) => (p) => postMessage({ t: "batch1", id: m.id, state: "run", p: a + (b - a) * p });
       let mods = m.kedjaMods, lufsIn = null;
@@ -244,7 +269,7 @@ onmessage = async (ev) => {
         lufsIn = o.lufs;
       }
       const ut = await exportera(modsTillKedja(mods), m.bits, min, steg(m.auto ? 0.75 : 0.3, 1));
-      if (ut) postMessage({ t: "batch1", id: m.id, state: "done", p: 1, wav: ut.wav, bits: m.bits === 16 ? 16 : 24, fs, lufsIn, mods, auto: !!m.auto, lufs: ut.res.lufs, tp: ut.res.tp, lra: ut.res.lra }, [ut.wav]);
+      if (ut) postMessage({ t: "batch1", id: m.id, state: "done", p: 1, wav: ut.wav, bits: m.bits === 16 ? 16 : 24, fs: ut.fs, lufsIn, mods, auto: !!m.auto, lufs: ut.res.lufs, tp: ut.res.tp, lra: ut.res.lra }, [ut.wav]);
       fria();
       return;
     }

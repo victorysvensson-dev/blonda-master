@@ -7,6 +7,14 @@ Steg ett (den här versionen) är fristående: man lägger in egna ljudfiler. Po
 Steg två blir synken: inskickade låtar och demos listas i programmet, och mastern sparas som en egen version
 bredvid originalet (originalet skrivs aldrig över), för admin och editors.
 
+## 0.14.0
+- Samplingsfrekvens vid export: filen kan skrivas i 44,1 eller 48 kHz oavsett vad låten har (SAME AS THE TRACK är standard). Omsamplingen görs före kedjan med ett långt sinc-filter (brus och speglingar under -100 dB), så limitern och mätvärdena gäller den färdiga filen. Gäller EXPORT och BATCH EXPORT, på Mac, iPhone/iPad och webben.
+- 24 BIT, RATE och FADE är nu en enda knapp bredvid EXPORT. Den visar valen (t.ex. 16 BIT · 44.1 · FADE) och öppnar en meny med BIT DEPTH, SAMPLE RATE och FADE IN AND OUT, där det valda är markerat. Transporten ryms därmed på en rad även på utfälld Duo.
+- Inställningar sparas direkt när de ändras (förut kunde ett val tappas om appen stängdes inom en halv sekund).
+- Smala telefoner (under 390 pt): SESSION och temaknappen ryms på loggans rad.
+- Sessioner minns också samplingsfrekvensen.
+- Självtestet i Mac- och iPhone-bygget exporterar en provlåt från 48 till 44,1 kHz och kontrollerar filen.
+
 ## 0.13.2
 - Ny appikon i samma stil som BLONDA AMALGAMATE: mörk bakgrund och ett rutnät av prickar. Motivet är originalets vågform (turkos) inuti mastern (gul), som är tätare och avskuren mot ett tak. Ritas av tools/ikon.py.
 

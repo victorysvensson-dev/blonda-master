@@ -90,6 +90,12 @@ EXPORT(mm_off_resultat) double* mm_off_resultat() {
     r[0] = off->m.mat.ls.integrerad(); r[1] = lin2db(off->m.mat.tpMax); r[2] = off->m.mat.ls.lra(); r[3] = (double)off->m.mat.klipp;
     return r;
 }
+// omsampling vid export: ut[fran..till) av den omsamplade signalen (anropas i bitar så att förloppet kan visas)
+EXPORT(mm_oms_langd) double mm_oms_langd(double n, double fsIn, double fsUt) { return (double)Omsamplare::langd((long long)n, fsIn, fsUt); }
+EXPORT(mm_omsampla) void mm_omsampla(const float* in, double n, double fsIn, double fsUt, float* ut, double fran, double till) {
+    static const Omsamplare om;
+    om.bit(in, (long long)n, fsIn, fsUt, ut, (long long)fran, (long long)till);
+}
 EXPORT(mm_tona) void mm_tona(float* l, float* r, double n, double fs, double inSek, double utSek) { tona(l, r, (long long)n, fs, inSek, utSek); }
 EXPORT(mm_ditra16) void mm_ditra16(float* x, double n) { ditra16(x, (long long)n, ditter); }
 

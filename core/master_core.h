@@ -334,6 +334,52 @@ private:
     long long N = 0, i = 0; int lat = 0;
 };
 
+// ---------------------------------------------------------------------------------------- omsampling vid export
+// Byter samplingsfrekvens på en hel låt (t.ex. 48 -> 44,1 kHz) med ett långt fönstrat sinc-filter (Kaiser, ca 110 dB
+// spärrdämpning, 96 nollgenomgångar åt varje håll). Passbandet går till ungefär 20 kHz vid 44,1 kHz. Görs FÖRE kedjan,
+// så att limitern arbetar i den frekvens filen får och taket för toppar gäller även efter omsamplingen.
+class Omsamplare {
+public:
+    static constexpr int kNoll = 96, kUppl = 512;
+    Omsamplare() {
+        tabell.resize((size_t)kNoll * kUppl + 2);
+        const double beta = 0.1102 * (110.0 - 8.7);
+        auto i0 = [](double x) { double s = 1, t = 1; for (int k = 1; k < 60; ++k) { t *= (x / (2.0 * k)) * (x / (2.0 * k)); s += t; if (t < 1e-18 * s) break; } return s; };
+        const double i0b = i0(beta);
+        for (size_t i = 0; i < tabell.size(); ++i) {
+            const double v = (double)i / kUppl, r = std::min(1.0, v / kNoll);
+            const double sinc = v < 1e-12 ? 1.0 : std::sin(kPi * v) / (kPi * v);
+            tabell[i] = sinc * i0(beta * std::sqrt(std::max(0.0, 1.0 - r * r))) / i0b;
+        }
+    }
+    static long long langd(long long n, double fsIn, double fsUt) { return std::max<long long>(1, (long long)std::llround((double)n * fsUt / fsIn)); }
+    // räknar ut[fran .. till) av den omsamplade signalen (så att anroparen kan visa förlopp och avbryta mellan bitarna)
+    void bit(const float* in, long long n, double fsIn, double fsUt, float* ut, long long fran, long long till) const {
+        // gränsfrekvensen läggs en halv övergångsbredd under den lägsta Nyquist-frekvensen, så att spärrbandet börjar där
+        const double lagst = std::min(fsIn, fsUt);
+        const double fc = 0.5 * lagst * (1.0 - 0.5 * 7.1 / kNoll);          // övergången är ca 7,1/kNoll av gränsfrekvensen
+        const double s = 2.0 * fc / fsIn;                                   // sinc-ens skala i insampel
+        const double halv = kNoll / s;                                      // filtrets halva bredd i insampel
+        const double steg = fsIn / fsUt;
+        for (long long j = fran; j < till; ++j) {
+            const double t = (double)j * steg;
+            long long a = (long long)std::ceil(t - halv), b = (long long)std::floor(t + halv);
+            if (a < 0) a = 0;
+            if (b > n - 1) b = n - 1;
+            double sum = 0;
+            for (long long i = a; i <= b; ++i) {
+                const double v = std::abs((double)i - t) * s * kUppl;
+                const size_t k = (size_t)v;
+                const double fr = v - (double)k;
+                sum += (double)in[i] * (tabell[k] + fr * (tabell[k + 1] - tabell[k]));
+            }
+            ut[j] = (float)(sum * s);
+        }
+    }
+private:
+    std::vector<double> tabell;
+};
+
 // ---------------------------------------------------------------------------------------- toning vid export
 // Tonar in början och ut slutet av den färdiga mastern (mjuk S-kurva, halv cosinus). Längderna är i sekunder;
 // 0 = ingen toning. In- och uttoning får tillsammans aldrig bli längre än låten: då kortas båda lika mycket.

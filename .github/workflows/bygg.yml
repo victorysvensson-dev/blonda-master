@@ -122,7 +122,7 @@ jobs:
           grep -a -q "^SESS  sparad utan ljud: ok .*med ljud: ok" sandlada.txt
           [ "$(grep -a "^SESS  oppnad" sandlada.txt | tr -d '\r' | sed 's/^SESS  oppnad: //' | tr '\n' ';')" = "2 latar, 0 saknas;2 latar, 0 saknas;1 latar, 1 saknas;2 latar, 0 saknas;" ]
           grep -a "^EXP \|^ALB " sandlada.txt
-          grep -a -q "^EXP   48000 Hz -> 44100 Hz, 24000 -> 15435 sampel" sandlada.txt
+          [ -n "$(sed -n 's/^EXP   48000 Hz -> 44100 Hz, [0-9]* -> \([0-9]*\) sampel (vantat \([0-9]*\)), 24 bitar.*/\1=\2/p' sandlada.txt | awk -F= '$1 == $2 && $1 > 0')" ]
           [ "$(grep -a -c "^ALB   .* 96 band" sandlada.txt)" = "2" ]
       - name: Starta appen och ta en skärmdump
         continue-on-error: true

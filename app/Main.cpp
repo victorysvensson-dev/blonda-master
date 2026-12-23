@@ -471,7 +471,7 @@ private:
                        getTopLevelComponent() ? getTopLevelComponent()->getBounds().toString().toRawUTF8() : "-");
                 fflush(stdout);
                 // stanna kvar en stund så att bygget hinner ta en bild av det som faktiskt syns
-                juce::Timer::callAfterDelay(20000, [] { juce::JUCEApplication::getInstance()->setApplicationReturnValue(0); juce::JUCEApplication::quit(); });
+                juce::Timer::callAfterDelay(gTestSess ? 40000 : 20000, [] { juce::JUCEApplication::getInstance()->setApplicationReturnValue(0); juce::JUCEApplication::quit(); });
             }
             // sidan laddades om (t.ex. Reload i webbvyns meny): den har glömt låtarna, så listan skickas igen.
             // Gränssnittet väljer då den första och läser in den på nytt; kedjorna finns sparade per låt.
@@ -670,28 +670,8 @@ private:
             jag->sessionSkriv(ljud, true, d2, [jag, latt, ljud, ett, e1](juce::String e2) {
                 if (jag == nullptr) return;
                 printf("SESS  sparad utan ljud: %s (%d byte), med ljud: %s (%d byte)\n", e1.isEmpty() ? "ok" : e1.toRawUTF8(), (int)latt.getSize(), e2.isEmpty() ? "ok" : e2.toRawUTF8(), (int)ljud.getSize()); fflush(stdout);
-                jag->sessionLas(latt, "latt", false);                                                   // väntat: 2 låtar, 0 saknas
-                juce::Timer::callAfterDelay(1500, [jag, ljud] { if (jag != nullptr) jag->sessionLas(ljud, "ljud", false); });   // 2, 0
-                juce::Timer::callAfterDelay(3000, [jag, latt, ett] { if (jag != nullptr) { ett.deleteFile(); jag->sessionLas(latt, "latt", false); } });   // 1, 1
-                juce::Timer::callAfterDelay(4500, [jag, ljud] { if (jag != nullptr) jag->sessionLas(ljud, "ljud", false); });   // 2, 0
-                // export i annan samplingsfrekvens och med utsnitt: provlåten (48 kHz) ska komma ut i 44,1 kHz, 0,15 s kortare
-                juce::Timer::callAfterDelay(7000, [jag] {
-                    if (jag == nullptr) return;
-                    if (jag->lat == nullptr) { printf("EXP   FEL: ingen lat ar oppen\n"); fflush(stdout); return; }
-                    const auto ut = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("sesstest").getChildFile("exp441.wav");
-                    const int n0 = jag->lat->buf.getNumSamples(); const double fs0 = jag->lat->fs;
-                    gExpFs = 44100.0; gFadeIn = 0; gFadeUt = 0; gTrimA = 0.1; gTrimB = 0.05; jag->exporteraTill(ut, 24, false);
-                    juce::Timer::callAfterDelay(3000, [ut, n0, fs0] {
-                        gExpFs = 0.0; gTrimA = 0.0; gTrimB = 0.0;
-                        juce::AudioFormatManager fm; fm.registerBasicFormats();
-                        std::unique_ptr<juce::AudioFormatReader> r(fm.createReaderFor(ut));
-                        if (r == nullptr) printf("EXP   FEL: filen gick inte att lasa\n");
-                        else printf("EXP   %d Hz -> %d Hz, %d -> %d sampel (vantat %d), %d bitar\n", (int)fs0, (int)r->sampleRate, n0, (int)r->lengthInSamples, (int)bm::Omsamplare::langd(n0 - (long long)std::llround(0.15 * fs0), fs0, 44100.0), (int)r->bitsPerSample);
-                        fflush(stdout);
-                    });
-                });
-                // ALBUM: låtarna mäts genom en kedja med bara en limiter (+6 dB), utan att någon fil skrivs
-                juce::Timer::callAfterDelay(11500, [jag] {
+                // Stegen körs i tur och ordning (nästa börjar när det förra är klart), så att en långsam maskin inte kastar om dem.
+                auto album = [jag] {   // ALBUM: låtarna mäts genom en kedja med bara en limiter (+6 dB), utan att någon fil skrivs
                     if (jag == nullptr) return;
                     juce::Array<juce::var> items;
                     for (const auto& par : jag->filer) {
@@ -703,7 +683,38 @@ private:
                     }
                     juce::DynamicObject::Ptr o = new juce::DynamicObject(); o->setProperty("t", "batch"); o->setProperty("items", items); o->setProperty("bits", 24); o->setProperty("torr", true);
                     jag->franGranssnittet(juce::var(o.get()));
-                });
+                };
+                // export i annan samplingsfrekvens och med utsnitt: provlåten (48 kHz) ska komma ut i 44,1 kHz, 0,15 s kortare
+                auto exportProv = [jag, album] {
+                    if (jag == nullptr) return;
+                    if (jag->lat == nullptr) { printf("EXP   FEL: ingen lat ar oppen\n"); fflush(stdout); album(); return; }
+                    const auto ut = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("sesstest").getChildFile("exp441.wav");
+                    const int n0 = jag->lat->buf.getNumSamples(); const double fs0 = jag->lat->fs;
+                    gExpFs = 44100.0; gFadeIn = 0; gFadeUt = 0; gTrimA = 0.1; gTrimB = 0.05; jag->exporteraTill(ut, 24, false);
+                    juce::Timer::callAfterDelay(4000, [ut, n0, fs0, album] {
+                        gExpFs = 0.0; gTrimA = 0.0; gTrimB = 0.0;
+                        juce::AudioFormatManager fm; fm.registerBasicFormats();
+                        std::unique_ptr<juce::AudioFormatReader> r(fm.createReaderFor(ut));
+                        if (r == nullptr) printf("EXP   FEL: filen gick inte att lasa\n");
+                        else printf("EXP   %d Hz -> %d Hz, %d -> %d sampel (vantat %d), %d bitar\n", (int)fs0, (int)r->sampleRate, n0, (int)r->lengthInSamples, (int)bm::Omsamplare::langd(n0 - (long long)std::llround(0.15 * fs0), fs0, 44100.0), (int)r->bitsPerSample);
+                        fflush(stdout);
+                        album();
+                    });
+                };
+                jag->sessEfter = [jag, latt, ljud, ett, exportProv] {
+                    if (jag == nullptr) return;
+                    jag->sessEfter = [jag, latt, ljud, ett, exportProv] {
+                        if (jag == nullptr) return;
+                        jag->sessEfter = [jag, ljud, exportProv] {
+                            if (jag == nullptr) return;
+                            jag->sessEfter = [exportProv] { juce::Timer::callAfterDelay(2500, exportProv); };   // låt den öppna låten läsas in först
+                            jag->sessionLas(ljud, "ljud", false);                                              // 2, 0
+                        };
+                        ett.deleteFile(); jag->sessionLas(latt, "latt", false);                                // 1, 1
+                    };
+                    jag->sessionLas(ljud, "ljud", false);                                                      // 2, 0
+                };
+                jag->sessionLas(latt, "latt", false);                                                          // väntat: 2 låtar, 0 saknas
             });
         });
     }
@@ -849,6 +860,7 @@ private:
                     juce::Array<juce::var> s; for (const auto& x : saknas) s.add(x); o.setProperty("saknas", s);
                 });
                 if (gTestUi) { printf("SESS  oppnad: %d latar, %d saknas\n", vagar.size(), saknas.size()); fflush(stdout); }
+                if (jag->sessEfter) { auto f = std::move(jag->sessEfter); jag->sessEfter = nullptr; juce::Timer::callAfterDelay(300, f); }   // självtestets nästa steg
             });
         });
     }
@@ -1368,6 +1380,7 @@ private:
     juce::String startFel;
     juce::StringArray vidStart;
     std::unique_ptr<juce::FileChooser> valjare;
+    std::function<void()> sessEfter;   // självtestet: körs en gång när en session har öppnats
     juce::File sessFil;   // senast sparade eller öppnade session (nästa spara-ruta börjar i samma mapp)
     juce::ThreadPool pool {1};
     juce::ThreadPool poolB {1};        // batchen

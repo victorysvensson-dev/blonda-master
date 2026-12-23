@@ -7,6 +7,9 @@ Steg ett (den här versionen) är fristående: man lägger in egna ljudfiler. Po
 Steg två blir synken: inskickade låtar och demos listas i programmet, och mastern sparas som en egen version
 bredvid originalet (originalet skrivs aldrig över), för admin och editors.
 
+## 0.16.1
+- Ny appikon i BLONDA-familjen (samma som SEQ.3, SOUNDS och AMALGAMATE): vita staplar på svart under en gul linje – ljudet som når upp till taket. Ritas av tools/ikon.py.
+
 ## 0.16.0
 - Toningen hörs och syns: FADE gäller nu också uppspelningen av mastern (samma kurva som den exporterade filen får), och kurvan ritas i vågformen. Originalet och referensen spelas utan toning.
 - FADE CUSTOM (i filknappens meny): egna längder i sekunder för in- och uttoning (0–30 s).

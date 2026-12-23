@@ -336,6 +336,7 @@ header { position: relative; }
   main > #mitt { overflow: hidden; }
   #vag { height: clamp(72px, 14vh, 104px); }
   #transport { padding: 6px 14px; row-gap: 6px; }
+  #transport #fil { letter-spacing: .1em; padding: 0 10px; }
   #transport .rund { width: 34px; height: 34px; }
   #kedjehuvud { min-height: 34px; padding-top: 4px; padding-bottom: 4px; }
   #kedjehuvud .kn, #transport .kn { min-height: 26px; }
@@ -464,3 +465,35 @@ header { position: relative; }
 /* remsan har EXPORT och BATCH EXPORT: de visas då inte i transporten också */
 :root[data-rand] #transport #exp, :root[data-rand] #transport #bexp { display: none; }
 :root[data-rand] #bexp2 { display: inline-flex; order: -2; align-items: center; justify-content: center; text-align: center; width: 100%; height: 38px; min-height: 0; padding: 0; border-radius: 12px; font-size: 8.5px; line-height: 1.35; letter-spacing: .1em; flex: none; white-space: normal; }
+
+/* ALBUM: alla låtar bredvid varandra (ljudstyrka, topp, ton). Ligger över arbetsytan, under huvudet. */
+#alb { display: flex; align-items: baseline; gap: 10px; width: 100%; text-align: left; padding: 12px 16px; border-top: 1px solid var(--line); }
+#alb[hidden] { display: none; }
+#alb b { font-size: 10.5px; letter-spacing: .2em; font-weight: 500; }
+#alb span { color: var(--mute); font-size: 8px; letter-spacing: .16em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#alb:hover { background: var(--a); color: var(--a-ink); }
+#alb:hover span { color: var(--a-ink); }
+#album { position: fixed; z-index: 12; background: var(--bg); display: flex; flex-direction: column; border-left: 1px solid var(--line); }
+#album[hidden] { display: none; }
+#album .rub { gap: 8px; flex: none; }
+#album .rub .kn { flex: none; }
+#alsum { color: var(--mute); font-size: 9px; letter-spacing: .16em; font-weight: 400; margin-left: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+#altab { flex: 1; overflow-y: auto; min-height: 0; }
+.alr { display: grid; grid-template-columns: 30px minmax(0, 1fr) 64px 58px 64px 50px 54px 54px; align-items: center; width: 100%; text-align: left; padding: 0 16px; height: 40px; border-bottom: 1px solid var(--line); font-size: 11px; letter-spacing: .06em; }
+.alr > * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.alr > :nth-child(n+3) { text-align: right; font-variant-numeric: tabular-nums; }
+.alr.hu { height: 28px; color: var(--mute); font-size: 8px; letter-spacing: .18em; position: sticky; top: 0; background: var(--bg); z-index: 1; }
+.alr .nr { color: var(--mute); font-size: 9px; }
+.alr.on { box-shadow: inset 3px 0 0 var(--a); }
+.alr.gammal > :nth-child(n+3) { color: var(--mute); }
+.alr .av { font-weight: 600; box-shadow: inset 0 -2px 0 var(--a); }
+button.alr:hover { background: var(--line); }
+.alr .gar { grid-column: 3 / -1; text-align: left; color: var(--mute); font-size: 9px; letter-spacing: .16em; }
+#alhjalp { flex: none; padding: 10px 16px; color: var(--mute); font-size: 8px; letter-spacing: .14em; line-height: 1.7; border-top: 1px solid var(--line); }
+@media (max-width: 700px) {
+  .alr { grid-template-columns: 22px minmax(0, 1fr) 46px 40px 46px 40px 40px; padding: 0 10px; font-size: 10px; letter-spacing: 0; }
+  .alr > :nth-child(6) { display: none; }
+  #album .rub { height: auto; min-height: 40px; flex-wrap: wrap; row-gap: 6px; padding: 6px 10px; }
+  #alsum { order: 9; flex: 1 1 100%; margin-left: 0; }
+  #alhjalp { padding: 8px 10px; }
+}

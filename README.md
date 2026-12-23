@@ -7,6 +7,13 @@ Steg ett (den här versionen) är fristående: man lägger in egna ljudfiler. Po
 Steg två blir synken: inskickade låtar och demos listas i programmet, och mastern sparas som en egen version
 bredvid originalet (originalet skrivs aldrig över), för admin och editors.
 
+## 0.15.0
+- ALBUM (knappen under låtlistan, när det finns minst två låtar): alla låtar mäts genom sina kedjor utan att något exporteras och visas i en tabell: LUFS, avvikelse mot albumets nivå (medianen), topp (dBTP), LRA, och LOW/HIGH (bas under 200 Hz och topp över 4 kHz mot albumets genomsnitt). Avvikelser markeras.
+- EVEN OUT i albumvyn flyttar varje låts LIMITER-gain så att alla låtar hamnar på albumets nivå, och mäter om. Ska en låt ner mer än limitern kan (gain går bara uppåt från 0) tas resten på OUTPUT i EQ:n före limitern. UNDO tar tillbaka kedjorna. Ett tryck på en rad öppnar låten.
+- Kedja A/B: två kedjor per låt (A och B bredvid PRESET och AUTO). B börjar som en kopia av A. Den valda kedjan är den som hörs, exporteras och sparas; den andra ligger kvar bredvid. Följer med i sessioner.
+- Rättat: på utfälld Duo kunde filknappen med längsta texten bryta transporten till två rader (hittat av bygget för 0.14.0, som därför aldrig laddades upp).
+- Självtestet i Mac- och iPhone-bygget mäter också två provlåtar på albumvis.
+
 ## 0.14.0
 - Samplingsfrekvens vid export: filen kan skrivas i 44,1 eller 48 kHz oavsett vad låten har (SAME AS THE TRACK är standard). Omsamplingen görs före kedjan med ett långt sinc-filter (brus och speglingar under -100 dB), så limitern och mätvärdena gäller den färdiga filen. Gäller EXPORT och BATCH EXPORT, på Mac, iPhone/iPad och webben.
 - 24 BIT, RATE och FADE är nu en enda knapp bredvid EXPORT. Den visar valen (t.ex. 16 BIT · 44.1 · FADE) och öppnar en meny med BIT DEPTH, SAMPLE RATE och FADE IN AND OUT, där det valda är markerat. Transporten ryms därmed på en rad även på utfälld Duo.

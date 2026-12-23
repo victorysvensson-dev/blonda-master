@@ -27,6 +27,7 @@
       <div class="rub"><span>TRACKS</span><span class="fj"></span><button id="batch" class="kn" title="Let AUTO analyze every track and set its chain. Nothing is exported.">BATCH IMPORT</button><button id="ref" class="kn vx" title="Pick a finished track to compare with">REF</button><button id="add" class="kn bara" title="Add audio files" aria-label="Add audio files"><svg class="ic s" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button></div>
       <div id="lista"></div>
       <div id="ldrag" title="Drag to make the track list wider or narrower"></div>
+      <button id="alb" hidden title="Compare loudness, peaks and tone across all tracks, and even them out"><b>ALBUM</b><span>COMPARE AND EVEN OUT ALL TRACKS</span></button>
       <div id="tips">DROP WAV OR AIFF FILES ANYWHERE</div>
     </section>
     <section id="mitt">
@@ -41,7 +42,7 @@
         <button id="exp" class="kn fyll">EXPORT</button>
         <button id="bexp" class="kn" title="Export all tracks to a folder">BATCH EXPORT</button>
       </div>
-      <div id="kedjehuvud"><span class="kt">CHAIN</span><button id="preset" class="kn">PRESET</button><button id="auto" class="kn">AUTO</button><button id="angra" class="kn" hidden>UNDO</button><span class="fj"></span><span id="kinfo"></span></div>
+      <div id="kedjehuvud"><span class="kt">CHAIN</span><button id="preset" class="kn">PRESET</button><button id="auto" class="kn">AUTO</button><div class="seg" id="kab" title="Two chains on the same track, to compare"><button data-k="A" class="on">A</button><button data-k="B">B</button></div><button id="angra" class="kn" hidden>UNDO</button><span class="fj"></span><span id="kinfo"></span></div>
       <div id="kedja"></div>
       <div id="panel"></div>
       <div id="spek"><canvas></canvas></div>
@@ -83,6 +84,11 @@
     <button id="play2" class="rund" aria-label="Play or stop"><svg class="ic" viewBox="0 0 24 24"><path class="pl" d="M8 5.5v13l11-6.5z"/><path class="st" d="M7 6h10v12H7z"/></svg></button>
   </nav>
 </div>
+<section id="album" hidden>
+  <div class="rub"><span>ALBUM</span><span id="alsum"></span><span class="fj"></span><button id="almat" class="kn">MEASURE</button><button id="aljamna" class="kn fyll" title="Moves every track's limiter gain so that all tracks land on the album's level">EVEN OUT</button><button id="alangra" class="kn" hidden>UNDO</button><button id="alstang" class="kn bara" aria-label="Close the album view"><svg class="ic s" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+  <div id="altab"></div>
+  <div id="alhjalp">VS = THE TRACK'S LOUDNESS AGAINST THE ALBUM'S LEVEL (THE MEDIAN)  ·  LOW AND HIGH = BASS UNDER 200 HZ AND TOP OVER 4 KHZ AGAINST THE ALBUM'S AVERAGE  ·  TAP A TRACK TO OPEN IT</div>
+</section>
 <div id="meny"></div>
 <div id="toast"></div>
 <div id="slapp"><div>DROP TO ADD</div></div>

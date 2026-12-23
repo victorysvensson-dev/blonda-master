@@ -526,6 +526,46 @@ with sync_playwright() as p:
             krav(not illa, f"utfälld Duo {'på tvären' if bredd else 'på höjden'}: allt får plats utan att rulla, för alla tio moduler" + ("" if not illa else f" {illa}"))
             p2.evaluate("delete document.documentElement.dataset.testrand; __matRand()")
         p2.screenshot(path=f"{UT}/kompakt_{w}x{h}.png"); c2.close()
+    # ---------------------------------------------------------------- 0.15: kedja A/B och ALBUM
+    al = b.new_context(viewport={"width": 1280, "height": 800}).new_page(); afel = []
+    al.on("console", lambda m: afel.append(m.text) if m.type == "error" else None); al.on("pageerror", lambda e: afel.append(str(e)))
+    al.goto(URL); al.wait_for_function("window.__master && __master.S.defs")
+    al.evaluate("__master.S.spar.autoIn = 'OFF'")
+    for forsok in range(2):
+        try:
+            with al.expect_file_chooser(timeout=15000) as fc: al.click("#add")
+            break
+        except Exception:
+            if forsok: raise
+    fc.value.set_files([f"{TMP}/Musik 44k.wav", f"{TMP}/Ton 1k -20.wav"])
+    al.wait_for_function("__master.S.cur && __master.S.cur.ok && __master.S.tracks.length === 2 && !__master.S.batchPagar", timeout=60000); al.wait_for_timeout(800)
+    LIM = "__master.S.cur.mods.find(m => m.typ === 4).p[0]"
+    al.evaluate(f"(() => {{ __master.S.cur.mods.find(m => m.typ === 4).p[0] = 4; }})()"); al.click("#kab button[data-k=B]"); al.wait_for_timeout(200)
+    g_b0 = al.evaluate(LIM)
+    al.evaluate(f"(() => {{ __master.S.cur.mods.find(m => m.typ === 4).p[0] = 9; }})()"); al.click("#kab button[data-k=A]"); al.wait_for_timeout(200)
+    g_a = al.evaluate(LIM); al.click("#kab button[data-k=B]"); al.wait_for_timeout(200); g_b = al.evaluate(LIM)
+    krav(g_b0 == 4 and g_a == 4 and g_b == 9 and al.evaluate("document.querySelector('#kab button.on').dataset.k") == "B", f"kedja A/B: B börjar som en kopia av A, och varje kedja minns sitt (A +{g_a:.0f} dB, B +{g_b:.0f} dB)")
+    al.click("#lista .lat:nth-child(2)"); al.wait_for_function("__master.S.cur && __master.S.cur.ok && __master.S.cur.name.startsWith('Ton')", timeout=20000)
+    krav(al.evaluate("document.querySelector('#kab button.on').dataset.k") == "A", "kedja A/B: valet hör till låten (den andra låten står på A)")
+    al.click("#lista .lat:nth-child(1)"); al.wait_for_function("__master.S.cur && __master.S.cur.ok && __master.S.cur.name.startsWith('Musik')", timeout=20000)
+    krav(al.evaluate("document.querySelector('#kab button.on').dataset.k") == "B" and al.evaluate(LIM) == 9, "kedja A/B: låten kommer tillbaka på B med B:s kedja")
+    al.click("#kab button[data-k=A]"); al.wait_for_timeout(200)
+    al.evaluate(f"(() => {{ __master.S.cur.mods.find(m => m.typ === 4).p[0] = 0; }})()"); al.click("#kab button[data-k=B]"); al.click("#kab button[data-k=A]"); al.wait_for_timeout(200)
+    # ALBUM: mäter alla låtar genom sina kedjor, EVEN OUT lägger dem på samma nivå, UNDO tar tillbaka
+    krav(al.is_visible("#alb"), "ALBUM-knappen visas när det finns minst två låtar")
+    al.click("#alb"); al.wait_for_function("!__master.S.batchPagar && __master.S.tracks.every(t => t.alb)", timeout=120000); al.wait_for_timeout(300)
+    r0 = al.evaluate("__master.S.tracks.map(t => t.alb.lufs)")
+    krav(abs(r0[1] + 20.0) < 0.2 and r0[0] > -30 and "SPREAD" in al.inner_text("#alsum") and al.evaluate("__master.S.tracks[0].alb.ton !== null"), f"ALBUM mäter alla låtar ({r0[0]:.1f} och {r0[1]:.1f} LUFS) och visar spridningen")
+    al.screenshot(path=f"{UT}/album.png")
+    al.click("#aljamna"); al.wait_for_timeout(300); al.wait_for_function("!__master.S.batchPagar", timeout=120000); al.wait_for_timeout(300)
+    r1 = al.evaluate("__master.S.tracks.map(t => t.alb.lufs)"); mal = (r0[0] + r0[1]) / 2
+    krav(abs(r1[0] - mal) < 0.3 and abs(r1[1] - mal) < 0.3 and al.is_visible("#alangra"), f"ALBUM EVEN OUT: båda låtarna hamnar på albumets nivå ({r1[0]:.1f} och {r1[1]:.1f} mot {mal:.1f} LUFS)")
+    al.click("#alangra"); al.wait_for_timeout(300); al.wait_for_function("!__master.S.batchPagar", timeout=120000); al.wait_for_timeout(300)
+    r2 = al.evaluate("__master.S.tracks.map(t => t.alb.lufs)")
+    krav(abs(r2[0] - r0[0]) < 0.05 and abs(r2[1] - r0[1]) < 0.05 and not al.is_visible("#alangra"), "ALBUM UNDO: kedjorna och siffrorna är som före")
+    al.click("#altab button.alr:nth-of-type(2)"); al.wait_for_function("__master.S.cur && __master.S.cur.ok && __master.S.cur.name.startsWith('Ton')", timeout=20000)
+    krav(not al.is_visible("#album"), "ALBUM: ett tryck på en rad öppnar låten och stänger vyn")
+    krav(not afel, "kedja A/B och ALBUM: inga fel i konsolen" + ("" if not afel else f" {afel[:3]}"))
     b.close()
 
 print("\n" + ("WEBBTESTERNA GICK INTE IGENOM" if fel else "ALLA WEBBTESTER GICK IGENOM") + f" ({len(fel)} fel)")

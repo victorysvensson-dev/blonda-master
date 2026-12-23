@@ -659,6 +659,20 @@ private:
                         fflush(stdout);
                     });
                 });
+                // ALBUM: låtarna mäts genom en kedja med bara en limiter (+6 dB), utan att någon fil skrivs
+                juce::Timer::callAfterDelay(11500, [jag] {
+                    if (jag == nullptr) return;
+                    juce::Array<juce::var> items;
+                    for (const auto& par : jag->filer) {
+                        juce::DynamicObject::Ptr md = new juce::DynamicObject(); md->setProperty("typ", 4); md->setProperty("on", true);
+                        juce::Array<juce::var> pp; pp.add(6.0); md->setProperty("p", pp);
+                        juce::Array<juce::var> mods; mods.add(md.get());
+                        juce::DynamicObject::Ptr it = new juce::DynamicObject(); it->setProperty("id", juce::String(par.first)); it->setProperty("mods", mods);
+                        items.add(it.get());
+                    }
+                    juce::DynamicObject::Ptr o = new juce::DynamicObject(); o->setProperty("t", "batch"); o->setProperty("items", items); o->setProperty("bits", 24); o->setProperty("torr", true);
+                    jag->franGranssnittet(juce::var(o.get()));
+                });
             });
         });
     }
@@ -1214,8 +1228,7 @@ private:
                             });
                             continue;
                         }
-                    } else if (torr) { continue; }   // bara analys utan AUTO: inget att göra
-                    else {
+                    } else {
                         auto o = std::make_unique<bm::Offline>(); o->m.forbered(l->fs);
                         o->start(il, ir, n, nullptr, nullptr);
                         while (!o->klar()) { framsteg(0.3 * (double)o->steg(65536) / (double)o->totalt()); if (stang.load()) return; }
@@ -1225,9 +1238,21 @@ private:
                     for (int i = 0; i < (int)mods.size(); ++i) { off->m.sattPlugg(i, mods[(size_t)i].typ); for (int k = 0; k < bm::kMaxParam; ++k) off->m.sattParam(i, k, mods[(size_t)i].p[k]); off->m.sattPa(i, mods[(size_t)i].pa); }
                     juce::AudioBuffer<float> ut(2, n);
                     off->start(il, ir, n, ut.getWritePointer(0), ut.getWritePointer(1));
+                    if (torr) off->sattSnitt(true);   // ALBUM: mät låten genom sin kedja (med genomsnittligt spektrum), skriv ingen fil
                     const double a0 = b.arAuto ? 0.75 : 0.3;
                     while (!off->klar()) { framsteg(a0 + (1.0 - a0) * (double)off->steg(65536) / (double)off->totalt()); if (stang.load()) return; }
                     const double lufs = off->m.mat.ls.integrerad(), tp = bm::lin2db(off->m.mat.tpMax), lra = off->m.mat.ls.lra();
+                    if (torr) {
+                        float sn[bm::Matare::kBand]; off->snitt(sn);
+                        juce::Array<juce::var> snitt; for (float v : sn) snitt.add((double)v);
+                        ++antal;
+                        if (gTestSess) { printf("ALB   %.1f LUFS, %.1f dBTP, %d band\n", lufs, tp, snitt.size()); fflush(stdout); }
+                        batchSkicka(id, "done", [lufsIn, lufs, tp, lra, snitt](juce::DynamicObject& o) {
+                            o.setProperty("lufsIn", tal(lufsIn)); o.setProperty("lufs", tal(lufs)); o.setProperty("tp", tal(tp)); o.setProperty("lra", tal(lra)); o.setProperty("torr", true);
+                            o.setProperty("snitt", snitt);
+                        });
+                        continue;
+                    }
                     // skriv aldrig över en fil som redan finns: lägg till en siffra
                     const auto bas = b.fil.getFileNameWithoutExtension() + "_MASTER";
                     auto mal = mapp.getChildFile(bas + ".wav");

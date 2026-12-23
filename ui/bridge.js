@@ -151,7 +151,7 @@ const Bridge = (() => {
     for (const it of items) {
       const r = await batchEn(it, bits);
       if (!r.ok) { on.batch && on.batch({ t: "batch", id: it.id, state: "fel", fel: r.fel }); continue; }
-      if (torr) { ut.push(null); on.batch && on.batch({ t: "batch", id: it.id, state: "done", torr: true, lufsIn: r.m.lufsIn, lufs: r.m.lufs, tp: r.m.tp, lra: r.m.lra, mods: r.m.auto ? r.m.mods : null }); continue; }
+      if (torr) { ut.push(null); on.batch && on.batch({ t: "batch", id: it.id, state: "done", torr: true, lufsIn: r.m.lufsIn, lufs: r.m.lufs, tp: r.m.tp, lra: r.m.lra, snitt: r.m.auto ? null : Array.from(r.m.snitt || []), mods: r.m.auto ? r.m.mods : null }); continue; }
       const m = r.m, bas = filer.get(it.id).namn.replace(/\.[^.]+$/, "");
       let namn = bas + "_MASTER.wav";
       for (let k = 2; sedda.has(namn.toLowerCase()); k++) namn = bas + "_MASTER " + k + ".wav";

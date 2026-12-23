@@ -269,7 +269,7 @@ onmessage = async (ev) => {
         lufsIn = o.lufs;
       }
       const ut = await exportera(modsTillKedja(mods), m.bits, min, steg(m.auto ? 0.75 : 0.3, 1));
-      if (ut) postMessage({ t: "batch1", id: m.id, state: "done", p: 1, wav: ut.wav, bits: m.bits === 16 ? 16 : 24, fs: ut.fs, lufsIn, mods, auto: !!m.auto, lufs: ut.res.lufs, tp: ut.res.tp, lra: ut.res.lra }, [ut.wav]);
+      if (ut) postMessage({ t: "batch1", id: m.id, state: "done", p: 1, wav: ut.wav, bits: m.bits === 16 ? 16 : 24, fs: ut.fs, lufsIn, mods, auto: !!m.auto, lufs: ut.res.lufs, tp: ut.res.tp, lra: ut.res.lra, snitt: ut.res.snitt }, [ut.wav]);
       fria();
       return;
     }

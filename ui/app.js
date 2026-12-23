@@ -118,6 +118,7 @@
       const k = Object.keys(S.spar.kedjor);   // håll listan rimlig: de 300 senaste låtarna
       if (k.length > 300) k.slice(0, k.length - 300).forEach((n) => delete S.spar.kedjor[n]);
       if (S.spar.autoK) Object.keys(S.spar.autoK).forEach((n) => { if (!S.spar.kedjor[n]) delete S.spar.autoK[n]; });
+      ["kedjorB", "kedjaVal"].forEach((f) => { if (S.spar[f]) Object.keys(S.spar[f]).forEach((n) => { if (!S.spar.kedjor[n]) delete S.spar[f][n]; }); });
       Bridge.send({ t: "store", json: JSON.stringify(S.spar) });
     }
   }
@@ -172,7 +173,7 @@
       if (r.n.textContent !== t.name) { r.n.textContent = t.name; b.title = t.name; }
       let info = orord(t.nyckel) ? "NOT OPEN" : "NOT OPEN  \u00b7  YOUR OWN CHAIN IS KEPT";
       const bt = t.batch;
-      if (bt && bt.state === "run") info = (S.torr ? "ANALYZING " : "MASTERING ") + Math.round(bt.p * 100) + " %";
+      if (bt && bt.state === "run") info = (S.albumKor ? "MEASURING " : S.torr ? "ANALYZING " : "MASTERING ") + Math.round(bt.p * 100) + " %";
       else if (bt && bt.state === "vantar") info = "WAITING";
       else if (bt && bt.state === "done") info = (bt.torr ? "AUTO  \u00b7  " : "DONE  \u00b7  ") + lu(bt.lufsIn) + " \u2192 " + lu(bt.lufs, "LUFS") + "  \u00b7  " + lu(bt.tp, "dBTP");
       else if (bt && bt.state === "fel") info = "FAILED: " + String(bt.fel || "").toUpperCase();
@@ -381,6 +382,18 @@
     t.mods = mods; S.vald = Math.min(S.vald, Math.max(0, mods.length - 1));
     kedjaTillMotor(); spara(); ritaAllt();
   }
+  // Tv\u00e5 kedjor p\u00e5 samma l\u00e5t (A och B) att j\u00e4mf\u00f6ra. Den valda \u00e4r alltid l\u00e5tens vanliga kedja (den som sparas, exporteras och
+  // f\u00f6ljer med i sessioner); den andra ligger vilande bredvid. F\u00f6rsta g\u00e5ngen man g\u00e5r till B b\u00f6rjar den som en kopia av A.
+  const kabNu = (nyckel) => (S.spar.kedjaVal && S.spar.kedjaVal[nyckel] === "B" ? "B" : "A");
+  function kabByt(till) {
+    const t = S.cur; if (!t || !t.ok || S.autoPagar || kabNu(t.nyckel) === till) return;
+    S.spar.kedjorB = S.spar.kedjorB || {}; S.spar.kedjaVal = S.spar.kedjaVal || {};
+    const vilande = Array.isArray(S.spar.kedjorB[t.nyckel]) ? modsFran(S.spar.kedjorB[t.nyckel]) : kopia(t.mods);
+    S.spar.kedjorB[t.nyckel] = modsUt(t.mods);
+    if (till === "B") S.spar.kedjaVal[t.nyckel] = "B"; else delete S.spar.kedjaVal[t.nyckel];
+    t.mods = vilande; S.angra = null; S.vald = Math.min(S.vald, Math.max(0, t.mods.length - 1));
+    kedjaTillMotor(); spara(); ritaAllt();
+  }
   function presetMeny(vid) {
     const egna = S.spar.presets || {};
     const rader = [{ rubrik: "BLONDA" }];
@@ -447,6 +460,122 @@
     MAL.forEach((m) => rader.push({ t: m.namn, s: m.lufs + " LUFS  \u00b7  LISTEN AND TWEAK AFTERWARDS", f: () => forbered(S.tracks.filter((t) => !t.err), m) }));
     oppnaMeny(vid, rader);
   }
+  // ---------------------------------------------------------------- ALBUM
+  // Alla l\u00e5tar m\u00e4ts genom sina kedjor (ingen fil skrivs) och visas bredvid varandra: ljudstyrka, topp, dynamik och ton.
+  // EVEN OUT flyttar varje l\u00e5ts LIMITER-gain s\u00e5 att alla hamnar p\u00e5 albumets niv\u00e5 (medianen), och m\u00e4ter sedan om.
+  const kedjaFor = (t) => (t === S.cur && t.ok ? t.mods : sparadKedja(t.nyckel) || standardKedja());
+  const kedjaUt = (mods) => mods.slice().sort((x, y) => x.pos - y.pos).map((m) => ({ typ: m.typ, on: m.on, p: m.p.slice() }));
+  function tonAv(sn) {   // bas (under 200 Hz) och topp (\u00f6ver 4 kHz) mot mellanregistret, ur l\u00e5tens genomsnittliga spektrum (96 band)
+    if (!sn || sn.length < 96) return null;
+    const md = (a, b) => { let x = 0, n = 0; for (let i = a; i < b; i++) if (sn[i] > -100) { x += sn[i]; n++; } return n ? x / n : null; };
+    const lo = md(0, 32), mi = md(32, 74), hi = md(74, 96);
+    return lo == null || mi == null || hi == null ? null : { low: lo - mi, high: hi - mi };
+  }
+  const median = (v) => { v = v.slice().sort((a, b) => a - b); return v.length % 2 ? v[(v.length - 1) / 2] : (v[v.length / 2 - 1] + v[v.length / 2]) / 2; };
+  const albumUpptagen = () => S.batchPagar || KO.length > 0 || S.exporterar || S.autoPagar || S.sessP;
+  function albumMat() {
+    if (albumUpptagen()) { toast("Wait until the current job is done."); return; }
+    const lista = S.tracks.filter((t) => !t.err); if (!lista.length) return;
+    spara();
+    S.batchPagar = true; S.torr = true; S.albumKor = true; S.torrAntal = lista.length;
+    lista.forEach((t) => { t.batch = { state: "vantar", p: 0 }; t.albTxt = kedjeTxt(kedjaFor(t)); });
+    Bridge.send({ t: "batch", items: lista.map((t) => ({ id: t.id, auto: null, mods: kedjaUt(kedjaFor(t)) })), bits: S.bits, torr: true });
+    ritaAllt();
+  }
+  function albumJamna() {
+    if (albumUpptagen()) { toast("Wait until the current job is done."); return; }
+    const rader = S.tracks.filter((t) => !t.err && t.alb && t.alb.lufs > TYST && t.alb.txt === kedjeTxt(kedjaFor(t)));
+    if (rader.length < 2 || rader.length < S.tracks.filter((t) => !t.err).length) { toast("MEASURE first: every track needs fresh numbers."); return; }
+    const mal = median(rader.map((t) => t.alb.lufs)), q = def(4).p[0], fore = {};
+    let andrade = 0, utan = 0, fullt = 0;
+    rader.forEach((t) => {
+      const d = mal - t.alb.lufs; if (Math.abs(d) < 0.15) return;
+      const mods = kedjaFor(t), lim = mods.find((m) => m.typ === 4 && m.on);
+      if (!lim) { utan++; return; }
+      // LIMITER-gain g\u00e5r bara upp\u00e5t fr\u00e5n 0: det som inte ryms d\u00e4r tas p\u00e5 OUTPUT i en EQ som ligger f\u00f6re limitern
+      const ny = klamp(lim.p[0] + d, q.min, q.max);
+      let rest = lim.p[0] + d - ny;
+      const eq = mods.find((m) => m.typ === 1 && m.on && m.pos < lim.pos), iUt = def(1).p.findIndex((x) => (x.namn || x.name) === "OUTPUT");
+      fore[t.nyckel] = modsUt(mods);
+      lim.p[0] = ny;
+      if (Math.abs(rest) > 0.01 && eq && iUt >= 0) { const u = klamp(eq.p[iUt] + rest, def(1).p[iUt].min, def(1).p[iUt].max); rest -= u - eq.p[iUt]; eq.p[iUt] = u; }
+      if (Math.abs(rest) > 0.05) fullt++;
+      S.spar.kedjor[t.nyckel] = modsUt(mods);
+      if (S.spar.autoK) delete S.spar.autoK[t.nyckel];   // nu \u00e4r kedjan ens egen: AUTO skriver inte \u00f6ver den n\u00e4r l\u00e5ten l\u00e4ggs till igen
+      andrade++;
+    });
+    if (!andrade) { toast(utan ? "Nothing to move: the tracks that differ have no LIMITER in their chain." : "The tracks are already even (within 0.15 LU)."); return; }
+    S.albumFore = fore; S.angra = null;
+    if (S.cur && S.cur.ok && fore[S.cur.nyckel]) kedjaTillMotor();
+    S.albumNot = "EVEN OUT  \u00b7  " + andrade + " track" + (andrade === 1 ? "" : "s") + " moved to " + mal.toFixed(1) + " LUFS" + (utan ? "  \u00b7  " + utan + " without LIMITER left alone" : "") + (fullt ? "  \u00b7  " + fullt + " could not be moved all the way" : "") + ". UNDO takes it back.";
+    albumMat();
+  }
+  function albumAngra() {
+    if (albumUpptagen() || !S.albumFore) return;
+    Object.keys(S.albumFore).forEach((n) => {
+      S.spar.kedjor[n] = S.albumFore[n];
+      if (S.cur && S.cur.ok && S.cur.nyckel === n) { S.cur.mods = modsFran(S.albumFore[n]); S.vald = Math.min(S.vald, Math.max(0, S.cur.mods.length - 1)); kedjaTillMotor(); }
+    });
+    S.albumFore = null; S.albumNot = "";
+    albumMat();
+  }
+  function albumPlats() {
+    const a = $("#album"); if (a.hidden) return;
+    const r = document.querySelector("main").getBoundingClientRect();
+    a.style.left = r.left + "px"; a.style.top = r.top + "px"; a.style.width = r.width + "px"; a.style.height = r.height + "px";
+  }
+  function albumVisa(pa) {
+    $("#album").hidden = !pa;
+    if (!pa) return;
+    albumPlats(); ritaAlbum();
+    const lista = S.tracks.filter((t) => !t.err);
+    if (!albumUpptagen() && lista.some((t) => !t.alb || t.alb.txt !== kedjeTxt(kedjaFor(t)))) albumMat();   // saknas f\u00e4rska siffror: m\u00e4t direkt
+  }
+  function ritaAlbum() {
+    const a = $("#album"); if (a.hidden) return;
+    const lista = S.tracks.filter((t) => !t.err), tab = $("#altab");
+    const farsk = (t) => t.alb && t.alb.lufs > TYST && t.alb.txt === kedjeTxt(kedjaFor(t));
+    const ok = lista.filter(farsk);
+    const mal = ok.length ? median(ok.map((t) => t.alb.lufs)) : null;
+    const tonOk = ok.filter((t) => t.alb.ton);
+    const snitt = (f) => (tonOk.length ? tonOk.reduce((x, t) => x + t.alb.ton[f], 0) / tonOk.length : 0);
+    const lo0 = snitt("low"), hi0 = snitt("high");
+    const pm = (v) => (v >= 0.05 ? "+" : v <= -0.05 ? "\u2212" : "") + Math.abs(v).toFixed(1);
+    tab.textContent = "";
+    const hu = el("div", "alr hu");
+    ["", "TRACK", "LUFS", "VS", "PEAK", "LRA", "LOW", "HIGH"].forEach((x) => hu.appendChild(el("span", "", x)));
+    tab.appendChild(hu);
+    lista.forEach((t, i) => {
+      const r = el("button", "alr" + (t === S.cur ? " on" : "") + (t.alb && !farsk(t) ? " gammal" : ""));
+      r.appendChild(el("span", "nr", String(i + 1))); r.appendChild(el("span", "", t.name));
+      const bt = t.batch;
+      if (S.albumKor && bt && (bt.state === "run" || bt.state === "vantar")) r.appendChild(el("span", "gar", bt.state === "run" ? "MEASURING " + Math.round((bt.p || 0) * 100) + " %" : "WAITING"));
+      else if (bt && bt.state === "fel") r.appendChild(el("span", "gar", "FAILED: " + String(bt.fel || "").toUpperCase()));
+      else if (!t.alb) r.appendChild(el("span", "gar", "NOT MEASURED"));
+      else {
+        const d = mal != null && farsk(t) ? t.alb.lufs - mal : null;
+        r.appendChild(el("span", "", lu(t.alb.lufs)));
+        r.appendChild(el("span", d != null && Math.abs(d) >= 0.5 ? "av" : "", d == null ? "\u2013" : pm(d)));
+        r.appendChild(el("span", "", lu(t.alb.tp)));
+        r.appendChild(el("span", "", t.alb.lra != null ? t.alb.lra.toFixed(1) : "\u2013"));
+        const lo = t.alb.ton && farsk(t) ? t.alb.ton.low - lo0 : null, hi = t.alb.ton && farsk(t) ? t.alb.ton.high - hi0 : null;
+        r.appendChild(el("span", lo != null && Math.abs(lo) >= 2 ? "av" : "", lo == null ? "\u2013" : pm(lo)));
+        r.appendChild(el("span", hi != null && Math.abs(hi) >= 2 ? "av" : "", hi == null ? "\u2013" : pm(hi)));
+      }
+      r.onclick = () => { albumVisa(false); if (kompakt()) sattFlik("mitt"); valj(t); };
+      tab.appendChild(r);
+    });
+    const gamla = lista.some((t) => !farsk(t));
+    let sum = "";
+    if (S.albumKor) sum = "MEASURING \u2026";
+    else if (ok.length) {
+      const v = ok.map((t) => t.alb.lufs), tp = Math.max.apply(null, ok.map((t) => t.alb.tp));
+      sum = "LEVEL " + mal.toFixed(1) + " LUFS  \u00b7  SPREAD " + (Math.max.apply(null, v) - Math.min.apply(null, v)).toFixed(1) + " LU  \u00b7  HIGHEST PEAK " + lu(tp, "dBTP") + (gamla ? "  \u00b7  CHAINS HAVE CHANGED: MEASURE AGAIN" : "");
+    }
+    $("#alsum").textContent = sum;
+    const upp = !!albumUpptagen();
+    $("#almat").disabled = upp || !lista.length; $("#aljamna").disabled = upp || ok.length < 2 || gamla; $("#alangra").hidden = !S.albumFore; $("#alangra").disabled = upp;
+  }
   // BATCH EXPORT (bredvid EXPORT): alla l\u00e5tar skrivs till en mapp
   function exportMeny(vid) {
     const start = (hur) => {
@@ -477,7 +606,8 @@
       settings: { bits: S.bits, fade: fadeNu().namn, rate: rateNu().namn, autoIn: S.spar.autoIn || "SPOTIFY", vagVisa: S.spar.vagVisa || "b", match: S.match },
       cur: S.cur ? S.tracks.filter((t) => !t.err).indexOf(S.cur) : -1,
       tracks: S.tracks.filter((t) => !t.err).map((t) => ({ id: t.id, name: t.name, nyckel: t.nyckel, egen: !orord(t.nyckel),
-        mods: modsUt(t === S.cur && t.ok ? t.mods : sparadKedja(t.nyckel) || standardKedja()) })),
+        mods: modsUt(t === S.cur && t.ok ? t.mods : sparadKedja(t.nyckel) || standardKedja()),
+        ab: kabNu(t.nyckel), alt: S.spar.kedjorB && Array.isArray(S.spar.kedjorB[t.nyckel]) ? S.spar.kedjorB[t.nyckel] : null })),
     };
   }
   // ny session: listan t\u00f6ms. Kedjorna ligger kvar per l\u00e5t (som alltid), s\u00e5 en l\u00e5t som l\u00e4ggs till igen f\u00e5r tillbaka sin.
@@ -487,7 +617,7 @@
     if (S.spelar || (S.m && S.m.v[MV.SPELAR])) Bridge.send({ t: "play", on: false });
     Bridge.send({ t: "ref", id: null }); Bridge.send({ t: "ab", orig: S.orig, ref: false });
     S.tracks.slice().forEach((t) => Bridge.send({ t: "remove", id: t.id }));
-    S.tracks = []; S.cur = null; S.full = null; S.m = null; S.loop = null; S.ref = null; S.refHor = false; KO.length = 0;
+    S.tracks = []; S.cur = null; S.full = null; S.m = null; S.loop = null; S.ref = null; S.refHor = false; KO.length = 0; S.albumFore = null; $("#album").hidden = true;
     S.sessNamn = ""; S.sessSkydd = {}; S.sessCur = null;
     if (typeof sattFlik === "function" && kompakt()) sattFlik("lat");
     ritaAllt();
@@ -507,7 +637,7 @@
   }
   // en session \u00f6ppnas: listan t\u00f6ms (bryggan har redan sl\u00e4ppt sina filer), inst\u00e4llningar och kedjor l\u00e4ggs p\u00e5 plats, sedan kommer l\u00e5tarna in som vanligt
   function sessionIn(d, namn) {
-    S.tracks = []; S.cur = null; S.full = null; S.m = null; S.loop = null; S.ref = null; S.refHor = false; KO.length = 0;
+    S.tracks = []; S.cur = null; S.full = null; S.m = null; S.loop = null; S.ref = null; S.refHor = false; KO.length = 0; S.albumFore = null; $("#album").hidden = true;
     S.sessNamn = namn || ""; S.sessSkydd = {}; S.sessCur = null;
     const st = d.settings || {};
     S.bits = st.bits === 16 ? 16 : 24; S.spar.bits = S.bits;
@@ -522,6 +652,9 @@
       const mods = modsFran(t.mods);
       S.spar.kedjor[t.nyckel] = modsUt(mods);
       if (t.egen) delete S.spar.autoK[t.nyckel]; else S.spar.autoK[t.nyckel] = kedjeTxt(S.spar.kedjor[t.nyckel]);
+      S.spar.kedjorB = S.spar.kedjorB || {}; S.spar.kedjaVal = S.spar.kedjaVal || {};
+      if (Array.isArray(t.alt)) S.spar.kedjorB[t.nyckel] = modsUt(modsFran(t.alt)); else delete S.spar.kedjorB[t.nyckel];
+      if (t.ab === "B") S.spar.kedjaVal[t.nyckel] = "B"; else delete S.spar.kedjaVal[t.nyckel];
       S.sessSkydd[t.nyckel] = true;   // l\u00e5tar ur en session f\u00e5r inte AUTO n\u00e4r de kommer in: de har redan sin kedja
       if (i === d.cur) S.sessCur = t.nyckel;
     });
@@ -536,7 +669,7 @@
       const n = S.torr ? Math.max(S.torrAntal || 0, kvar.length) : b.length, klara = Math.max(0, n - kvar.length);
       const nu = kvar.find((t) => t.batch.state === "run");
       p = n ? Math.min(1, (klara + (nu ? nu.batch.p || 0 : 0)) / n) : 0;
-      txt = (S.torr ? "ANALYZING" : "BATCH EXPORT") + "  \u00b7  " + Math.min(n, klara + 1) + " / " + n + "  \u00b7  " + Math.round(p * 100) + " %";
+      txt = (S.albumKor ? "MEASURING" : S.torr ? "ANALYZING" : "BATCH EXPORT") + "  \u00b7  " + Math.min(n, klara + 1) + " / " + n + "  \u00b7  " + Math.round(p * 100) + " %";
     } else if (S.sessP) { p = S.sessP.p || 0; txt = S.sessP.txt + "  \u00b7  " + Math.round(p * 100) + " %"; }
     else if (S.exporterar) { p = S.expP || 0; txt = "EXPORTING  \u00b7  " + Math.round(p * 100) + " %"; }
     const j = $("#jobb");
@@ -1147,6 +1280,8 @@
     $("#preset").disabled = !ok; $("#auto").disabled = !ok || !!S.autoPagar || !!S.exporterar;
     $("#auto").textContent = S.autoPagar ? "AUTO " + Math.round((S.autoP || 0) * 100) + " %" : "AUTO";
     $("#angra").hidden = !(ok && S.angra && S.angra.id === t.id);
+    $("#alb").hidden = S.tracks.filter((x) => !x.err).length < 2; ritaAlbum();
+    document.querySelectorAll("#kab button").forEach((b) => { b.classList.toggle("on", ok && kabNu(t.nyckel) === b.dataset.k); b.disabled = !ok; });
     $("#batch").disabled = !!S.batchPagar || !S.tracks.some((x) => !x.err);
     $("#bexp").disabled = !!S.batchPagar || !!S.exporterar || !S.tracks.some((x) => !x.err); $("#bexp2").disabled = $("#bexp").disabled;
     jobbVisa();
@@ -1196,6 +1331,11 @@
   $("#batch").onclick = (e) => { e.stopPropagation(); if (!S.batchPagar) importMeny(e.currentTarget); };
   $("#sess").onclick = (e) => { e.stopPropagation(); sessionMeny(e.currentTarget); };
   $("#bexp").onclick = (e) => { e.stopPropagation(); if (!S.batchPagar) exportMeny(e.currentTarget); };
+  $("#alb").onclick = () => albumVisa(true);
+  $("#alstang").onclick = () => albumVisa(false);
+  $("#almat").onclick = albumMat; $("#aljamna").onclick = albumJamna; $("#alangra").onclick = albumAngra;
+  window.addEventListener("resize", albumPlats);
+  document.querySelectorAll("#kab button").forEach((b) => (b.onclick = () => kabByt(b.dataset.k)));
   $("#angra").onclick = () => { const t = S.cur, a = S.angra; if (!t || !t.ok || !a || a.id !== t.id) return; S.angra = null; t.mods = a.mods; S.vald = Math.min(S.vald, Math.max(0, t.mods.length - 1)); kedjaTillMotor(); spara(); ritaAllt(); };
   $("#exp").onclick = () => { if (!S.cur || !S.cur.ok || S.exporterar) return; S.exporterar = true; S.expP = 0; Bridge.send(fadeMed({ t: "export", bits: S.bits })); ritaAllt(); };
   function sattTema(t) { document.documentElement.dataset.tema = t; S.spar.tema = t; prickar($("#ver"), "MASTER " + S.version); }
@@ -1204,6 +1344,7 @@
   // P\u00e5 telefon och utf\u00e4lld iPhone Duo visas en vy i taget. Play och ljudstyrkan finns alltid i flikraden.
   function sattFlik(f) {
     document.documentElement.dataset.flik = f;
+    if (!$("#album").hidden) $("#album").hidden = true;
     document.querySelectorAll("#flikar button[data-flik]").forEach((b) => b.classList.toggle("on", b.dataset.flik === f));
   }
   document.querySelectorAll("#flikar button[data-flik]").forEach((b) => (b.onclick = () => sattFlik(b.dataset.flik)));
@@ -1330,6 +1471,13 @@
   Bridge.on.batch = (m) => {
     if (m.state === "klar") {
       S.batchPagar = false;
+      if (S.albumKor) {   // ALBUM: m\u00e4tningen \u00e4r klar
+        S.albumKor = false; S.torr = false;
+        S.tracks.forEach((t) => { if (t.batch && t.batch.state !== "fel") t.batch = null; });
+        ritaAllt();
+        if (S.albumNot) { toast(S.albumNot, 10000); S.albumNot = ""; }
+        pumpa(); return;
+      }
       if (m.torr || S.torr) { S.torr = false; ritaAllt(); if (m.antal && !KO.length) toast("AUTO  \u00b7  " + m.antal + " track" + (m.antal === 1 ? " is" : "s are") + " analyzed and set. Listen and tweak, then EXPORT or BATCH EXPORT. UNDO takes the old chain back.", 9000); pumpa(); return; }
       if (m.avbrutet) { S.tracks.forEach((t) => { if (t.batch && t.batch.state === "vantar") t.batch = null; }); ritaAllt(); return; }   // man stängde mapprutan
       ritaAllt();
@@ -1341,6 +1489,11 @@
     const t = S.tracks.find((x) => x.id === m.id); if (!t) return;
     t.batch = m.state === "run" ? { state: "run", p: m.p } : m;
     jobbVisa();
+    if (S.albumKor) {
+      if (m.state === "done") t.alb = { lufsIn: m.lufsIn, lufs: m.lufs, tp: m.tp, lra: m.lra, ton: tonAv(m.snitt), txt: t.albTxt };
+      if (m.state === "run") { ritaLista(); ritaAlbum(); return; }
+      ritaAllt(); return;
+    }
     if (m.state === "done" && m.mods) {   // AUTO i batch: låten får den kedjan, så att den finns där när man öppnar låten
       S.spar.kedjor[t.nyckel] = modsFran(m.mods).map((x) => ({ typ: x.typ, on: x.on, pos: x.pos, p: x.p.slice() }));
       if (!S.spar.autoK) S.spar.autoK = {};

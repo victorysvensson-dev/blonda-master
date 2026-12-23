@@ -45,9 +45,18 @@ public:
     void nollaMatare() { nollaM.store(true); }
 
     // ------------------------------------------------------------------ låten (pekarna ägs av den som anropar)
-    void sattLjud(const float* l, const float* r, long long n) { ljL = l; ljR = r ? r : l; ljN = (l && n > 0) ? n : 0; lage.store(0); spelar.store(false); slut.store(false); }
-    void spela(bool on) { if (on && lage.load() >= ljN) lage.store(0); if (on) slut.store(false); spelar.store(on && ljN > 0); }
-    void sok(long long p) { lage.store(std::max(0LL, std::min(p, ljN))); slut.store(false); }
+    void sattLjud(const float* l, const float* r, long long n) { ljL = l; ljR = r ? r : l; ljN = (l && n > 0) ? n : 0; trA.store(0); trB.store(0); lage.store(0); spelar.store(false); slut.store(false); }
+    void spela(bool on) { if (on && (lage.load() >= slutLage() || lage.load() < trA.load())) lage.store(trA.load()); if (on) slut.store(false); spelar.store(on && ljN > 0); }
+    void sok(long long p) { lage.store(std::max(trA.load(), std::min(p, slutLage()))); slut.store(false); }
+    // Utsnitt (trim): uppspelningen håller sig till [a, b), precis som den exporterade filen. b <= a betyder till låtens slut.
+    void sattUtsnitt(long long a, long long b) {
+        a = std::max(0LL, std::min(a, ljN)); b = (b > a && b < ljN) ? b : 0;
+        trA.store(a); trB.store(b);
+        const long long p = lage.load(); if (p < a || p > slutLage()) lage.store(a);
+    }
+    // Toning i uppspelningen av mastern (sekunder): samma kurva som bm::tona lägger på den exporterade filen.
+    void sattToning(double inSek, double utSek) { toIn.store(std::max(0.0, inSek) * fs); toUt.store(std::max(0.0, utSek) * fs); }
+    long long slutLage() const { const long long b = trB.load(); return b > 0 ? std::min(b, ljN) : ljN; }
     long long position() const { return lage.load(); }
     void sattSlinga(long long a, long long b) { slB.store(0); slA.store(std::max(0LL, a)); slB.store(b > a ? std::min(b, ljN) : 0); }
 
@@ -114,8 +123,22 @@ public:
             const bool sp = spelar.load() && ljN > 0;
             const long long a = slA.load(), b = slB.load();
             const bool ref = referens.load() && refN > 0;
+            const long long u0 = trA.load(), u1 = slutLage();
+            // toningen: längderna krymps som i bm::tona om de inte ryms i utsnittet; läget räknas på det som hörs (fördröjt av kedjan)
+            double tIn = toIn.load(), tUt = toUt.load();
+            const double uL = (double)(u1 - u0);
+            if (tIn + tUt > uL && tIn + tUt > 0) { const double k = uL / (tIn + tUt); tIn *= k; tUt *= k; }
+            const bool tonar = sp && (tIn >= 1 || tUt >= 1);
+            const long long fordr = tonar ? latens() : 0;
             for (int i = 0; i < m; ++i) {
-                if (sp && p < ljN) {
+                tg[i] = 1.0f;
+                if (sp && p < u1) {
+                    if (tonar) {
+                        const double x = (double)(p - fordr - u0);
+                        if (x < 0) { if (tIn >= 1) tg[i] = 0.0f; }
+                        else if (x < tIn) tg[i] = (float)(0.5 - 0.5 * std::cos(kPi * x / tIn));
+                        else if (tUt >= 1 && uL - 1 - x < tUt) tg[i] = (float)(0.5 - 0.5 * std::cos(kPi * std::max(0.0, uL - 1 - x) / tUt));
+                    }
                     xl[i] = ljL[p]; xr[i] = ljR[p];
                     if (ref) { const long long q = p % refN; rl[i] = refL[q]; rr[i] = refR[q]; }
                     ++p; if (b > a && p >= b) p = a;
@@ -125,7 +148,7 @@ public:
             if (sp) {
                 // har någon sökt under tiden gäller det nya läget (bytet misslyckas då med flit)
                 long long forv = start;
-                if (lage.compare_exchange_strong(forv, p) && p >= ljN) { spelar.store(false); slut.store(true); }
+                if (lage.compare_exchange_strong(forv, p) && p >= u1) { spelar.store(false); slut.store(true); }
             }
             const int lat = latens();
             for (int i = 0; i < m; ++i) {
@@ -153,9 +176,11 @@ public:
             gR += mk * ((match.load() ? db2lin(refDb.load()) : 1.0) - gR);
             const double g = ref ? gR : orig ? gB : gA;
             const double* hl = ref ? rl : orig ? dl : xl; const double* hr = ref ? rr : orig ? dr : xr;
+            const bool mastern = !ref && !orig;   // toningen hör till mastern (den exporterade filen), inte till originalet eller referensen
             for (int i = 0; i < m; ++i) {
                 mat.tick(hl[i], hr[i]);
-                ul[gjort + i] = (float)(hl[i] * g); ur[gjort + i] = (float)(hr[i] * g);
+                const double gi = mastern ? g * tg[i] : g;
+                ul[gjort + i] = (float)(hl[i] * gi); ur[gjort + i] = (float)(hr[i] * gi);
             }
             gjort += m;
         }
@@ -257,7 +282,10 @@ private:
     Plats pl[kPlatser];
     std::atomic<uint32_t> ordning {0};
     const float* ljL = nullptr; const float* ljR = nullptr; long long ljN = 0;
-    std::atomic<long long> lage {0}, slA {0}, slB {0};
+    std::atomic<long long> lage {0}, slA {0}, slB {0}, trA {0}, trB {0};
+    std::atomic<double> toIn {0.0}, toUt {0.0};
+    float tg[kBlock];
+    static constexpr double kPi = 3.14159265358979323846;
     std::atomic<bool> spelar {false}, slut {false}, original {false}, referens {false}, match {false}, nollaM {false};
     const float* refL = nullptr; const float* refR = nullptr; long long refN = 0;
     std::atomic<double> refDb {0.0};

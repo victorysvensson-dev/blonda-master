@@ -177,7 +177,16 @@ let fadeIn = 0, fadeUt = 0;   // toning vid export, i sekunder (0 = ingen); sät
 let utFs = 0;                 // samplingsfrekvens vid export (0 = samma som låten)
 // Export i en annan samplingsfrekvens: en omsamplad kopia av låten körs genom kedjan (före kedjan, så att limiterns
 // tak gäller i den frekvens filen får). Efteråt ställs allt tillbaka, så att den öppna låten är orörd.
+let trimA = 0, trimB = 0;     // sekunder som sk\u00e4rs bort i b\u00f6rjan och slutet av den exporterade filen (0 = inget)
+// Utsnittet (trim) tas f\u00f6rst: l\u00e5tens pekare och l\u00e4ngd flyttas tillf\u00e4lligt, s\u00e5 att omsampling, kedja och toning g\u00e4ller det som blir kvar.
 async function exportera(kedja, bits, min, framsteg) {
+  const gl = { pl, pr, N };
+  const a = Math.max(0, Math.round(trimA * fs)), b = N - Math.max(0, Math.round(trimB * fs));
+  if ((a > 0 || b < N) && b - a >= 16) { pl += 4 * a; pr += 4 * a; N = b - a; }
+  try { return await exporteraFs(kedja, bits, min, framsteg); }
+  finally { pl = gl.pl; pr = gl.pr; N = gl.N; }
+}
+async function exporteraFs(kedja, bits, min, framsteg) {
   if (utFs >= 8000 && Math.abs(utFs - fs) > 0.5) {
     const gl = { pl, pr, N, fs }, n2 = e.mm_oms_langd(N, fs, utFs);
     const ql = e.mm_alloc(n2), qr = e.mm_alloc(n2);
@@ -235,7 +244,7 @@ onmessage = async (ev) => {
       if (res) postMessage({ t: "full", id: m.id, state: "done", p: 1, ...res });
       return;
     }
-    if (m.t === "export" || m.t === "batch1") { fadeIn = +m.fadeIn || 0; fadeUt = +m.fadeUt || 0; utFs = +m.utFs || 0; }
+    if (m.t === "export" || m.t === "batch1") { fadeIn = +m.fadeIn || 0; fadeUt = +m.fadeUt || 0; utFs = +m.utFs || 0; trimA = +m.trimA || 0; trimB = +m.trimB || 0; }
     if (m.t === "export") {
       if (!N) return;
       const min = ++omgang;
@@ -255,7 +264,7 @@ onmessage = async (ev) => {
       const min = ++omgang;
       const buf = m.buf || (m.ljud ? null : await m.fil.arrayBuffer());
       const ljud = m.ljud || lasWav(buf) || lasAiff(buf);
-      if (!ljud) { postMessage({ t: "avkoda", id: m.id, buf, batch: { kedjaMods: m.kedjaMods, auto: m.auto, bits: m.bits, fadeIn: m.fadeIn, fadeUt: m.fadeUt, utFs: m.utFs } }, [buf]); return; }
+      if (!ljud) { postMessage({ t: "avkoda", id: m.id, buf, batch: { kedjaMods: m.kedjaMods, auto: m.auto, bits: m.bits, fadeIn: m.fadeIn, fadeUt: m.fadeUt, utFs: m.utFs, trimA: m.trimA, trimB: m.trimB } }, [buf]); return; }
       laddaLjud(ljud);
       const steg = (a, b) => (p) => postMessage({ t: "batch1", id: m.id, state: "run", p: a + (b - a) * p });
       let mods = m.kedjaMods, lufsIn = null;

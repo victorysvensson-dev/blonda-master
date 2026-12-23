@@ -74,7 +74,7 @@ main > section { min-height: 0; min-width: 0; }
 .vval .kn.on { background: var(--ink); color: var(--bg); border-color: var(--ink); }
 #vag:not(.har) .vval { display: none; }
 #vplay, #exp2, #bexp2, #flikar .fs { display: none; }
-#fil.on { border-color: var(--ink); }
+#fil.on, #vtrim.on { border-color: var(--ink); }
 #meny.tat button { padding: 7px 14px; }
 #meny.tat button span { margin-top: 3px; }
 #meny.tat .mr { padding: 7px 14px 5px; }

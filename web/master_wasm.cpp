@@ -32,6 +32,8 @@ EXPORT(mm_ljud) void mm_ljud(const float* l, const float* r, double n) { motor->
 EXPORT(mm_spela) void mm_spela(int on) { motor->spela(on != 0); }
 EXPORT(mm_sok) void mm_sok(double p) { motor->sok((long long)p); }
 EXPORT(mm_slinga) void mm_slinga(double a, double b) { motor->sattSlinga((long long)a, (long long)b); }
+EXPORT(mm_utsnitt) void mm_utsnitt(double a, double b) { motor->sattUtsnitt((long long)a, (long long)b); }
+EXPORT(mm_toning) void mm_toning(double inSek, double utSek) { motor->sattToning(inSek, utSek); }
 EXPORT(mm_plugg) void mm_plugg(int plats, int typ) { motor->sattPlugg(plats, typ); }
 EXPORT(mm_pa) void mm_pa(int plats, int on) { motor->sattPa(plats, on != 0); }
 EXPORT(mm_param) void mm_param(int plats, int i, double v) { motor->sattParam(plats, i, v); }

@@ -47,6 +47,7 @@ class MasterProcessor extends AudioWorkletProcessor {
       case "play": e.mm_spela(m.on ? 1 : 0); break;
       case "seek": e.mm_sok(m.pos); break;
       case "loop": e.mm_slinga(m.a || 0, m.b || 0); break;
+      case "cut": e.mm_utsnitt(m.a || 0, m.b || 0); e.mm_toning(+m.fadeIn || 0, +m.fadeUt || 0); break;
       case "ab": e.mm_original(m.orig ? 1 : 0); e.mm_lyssna_ref(m.ref ? 1 : 0); break;
       case "ref": {   // referenslåten (eller ingen)
         e.mm_ref(0, 0, 0);

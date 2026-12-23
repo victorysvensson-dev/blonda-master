@@ -87,6 +87,17 @@ static std::atomic<double> gExpFs { 0.0 };
 static double expFsFor(double latFs) { const double v = gExpFs.load(); return (v >= 8000 && v <= 384000 && std::abs(v - latFs) > 0.5) ? v : 0.0; }
 // byter samplingsfrekvens på en inläst låt (före kedjan, så att limiterns tak gäller i den frekvens filen får).
 // framsteg får 0..1 och svarar falskt om jobbet ska avbrytas; då lämnas låten orörd och svaret är falskt.
+// utsnitt (trim) vid export av den öppna låten, i sekunder från början och från slutet (0 = inget)
+static std::atomic<double> gTrimA { 0.0 }, gTrimB { 0.0 };
+// skär bort början och slutet av en inläst låt (en kopia: den öppna låten rörs inte)
+static void beskarLat(Lat& l, double aSek, double bSek) {
+    const int n = l.buf.getNumSamples();
+    const int a = (int)juce::jlimit(0.0, (double)n, std::round(std::max(0.0, aSek) * l.fs)), b = n - (int)juce::jlimit(0.0, (double)n, std::round(std::max(0.0, bSek) * l.fs));
+    if ((a <= 0 && b >= n) || b - a < 16) return;
+    juce::AudioBuffer<float> ny(l.buf.getNumChannels(), b - a);
+    for (int c = 0; c < ny.getNumChannels(); ++c) ny.copyFrom(c, 0, l.buf, c, a, b - a);
+    l.buf = std::move(ny);
+}
 static bool omsamplaLat(Lat& l, double tillFs, const std::function<bool(double)>& framsteg) {
     static const bm::Omsamplare om;
     const long long n = l.buf.getNumSamples(), nUt = bm::Omsamplare::langd(n, l.fs, tillFs);
@@ -201,17 +212,36 @@ public:
     void paint(juce::Graphics& g) override { g.fillAll(juce::Colour(0xfff5f5f5)); }
 
     // filer som appen startades med (läggs i listan när gränssnittet är redo)
-    void oppnaVidStart(const juce::StringArray& vagar) { if (redo) laggTill(vagar); else vidStart.addArray(vagar); }
+    void oppnaVidStart(const juce::StringArray& vagar) { if (redo) taEmot(vagar); else vidStart.addArray(vagar); }
+    // Filer som kommer utifrån (öppnade i Finder eller Filer, släppta på fönstret): en sessionsfil (.blondamaster) öppnas
+    // som session, allt annat läggs i låtlistan. Adresser (file://, från iOS) läses genom adressen, som filer valda i Filer.
+    void taEmot(const juce::StringArray& vagar) {
+        juce::StringArray ljud; juce::Array<juce::URL> adresser; bool sessionTagen = false;
+        for (const auto& v : vagar) {
+            const bool adress = v.startsWithIgnoreCase("file://");
+            const auto namn = adress ? juce::URL::removeEscapeChars(juce::URL(v).getFileName()) : juce::File(v).getFileName();
+            if (namn.endsWithIgnoreCase(".blondamaster")) {
+                if (sessionTagen) continue;
+                sessionTagen = true;
+                if (adress) sessionFranAdress(juce::URL(v));
+                else { const juce::File f(v); sessFil = f; sessionLas(f, f.getFileNameWithoutExtension(), false); }
+            }
+            else if (adress) adresser.add(juce::URL(v));
+            else ljud.add(v);
+        }
+        if (!ljud.isEmpty()) laggTill(ljud);
+        if (!adresser.isEmpty()) hamtaIn(adresser);
+    }
 
     // ---------------------------------------------------------------- filer släppta på fönstret
     bool isInterestedInFileDrag(const juce::StringArray&) override { return true; }
-    void filesDropped(const juce::StringArray& slappta, int, int) override { laggTill(slappta); }
+    void filesDropped(const juce::StringArray& slappta, int, int) override { taEmot(slappta); }
    #if JUCE_MAC
     // filer som släpps på webbvyn (hela fönstret): kommer från mac_webbvy.mm, på huvudtråden
     static void slapptPaWebbvyn(void* vem, const char* const* vagar, int antal) {
         juce::StringArray s; for (int i = 0; i < antal; i++) s.add(juce::String::fromUTF8(vagar[i]));
         juce::Component::SafePointer<Huvud> h(static_cast<Huvud*>(vem));
-        juce::MessageManager::callAsync([h, s] { if (h != nullptr) h->laggTill(s); });
+        juce::MessageManager::callAsync([h, s] { if (h != nullptr) h->taEmot(s); });
     }
    #endif
 
@@ -459,7 +489,7 @@ private:
                 }
                 auto lo = medd("tracks"); lo->setProperty("list", lista); skicka(lo.get());
             }
-            if (!vidStart.isEmpty()) { laggTill(vidStart); vidStart.clear(); }
+            if (!vidStart.isEmpty()) { const auto v = vidStart; vidStart.clear(); taEmot(v); }
         } else if (t == "add") {
             valjare = std::make_unique<juce::FileChooser>("Add audio files", juce::File(), "*.wav;*.wave;*.aif;*.aiff;*.aifc;*.flac;*.mp3;*.m4a;*.caf" VALJARE_I(this));
             valjare->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::canSelectMultipleItems,
@@ -496,6 +526,7 @@ private:
         }
         else if (t == "seek") motor.sok((long long)(double)m["pos"]);
         else if (t == "loop") motor.sattSlinga((long long)(double)m["a"], (long long)(double)m["b"]);
+        else if (t == "cut") { motor.sattUtsnitt((long long)(double)m["a"], (long long)(double)m["b"]); motor.sattToning((double)m["fadeIn"], (double)m["fadeUt"]); }
         else if (t == "ab") { motor.lyssnaOriginal((bool)m["orig"]); motor.lyssnaReferens((bool)m["ref"]); }
         else if (t == "session_save") sessionSpara((bool)m["audio"], m["data"].clone());
         else if (t == "session_open") sessionOppna();
@@ -509,7 +540,7 @@ private:
         else if (t == "match") motor.sattMatch((bool)m["on"]);
         else if (t == "reset") motor.nollaMatare();
         else if (t == "visa") visaPlats = m["s"].isVoid() ? -1 : (int)m["s"];
-        else if (t == "export") { gFadeIn = (float)(double)m["fadeIn"]; gFadeUt = (float)(double)m["fadeUt"]; gExpFs = (double)m["fs"]; exportera((int)m["bits"] == 16 ? 16 : 24); }
+        else if (t == "export") { gFadeIn = (float)(double)m["fadeIn"]; gFadeUt = (float)(double)m["fadeUt"]; gExpFs = (double)m["fs"]; gTrimA = (double)m["trimA"]; gTrimB = (double)m["trimB"]; exportera((int)m["bits"] == 16 ? 16 : 24); }
         else if (t == "auto") korAuto((double)m["lufs"], (double)m["tak"]);
         else if (t == "batch") batch(m);
         else if (t == "kurva") {
@@ -643,19 +674,19 @@ private:
                 juce::Timer::callAfterDelay(1500, [jag, ljud] { if (jag != nullptr) jag->sessionLas(ljud, "ljud", false); });   // 2, 0
                 juce::Timer::callAfterDelay(3000, [jag, latt, ett] { if (jag != nullptr) { ett.deleteFile(); jag->sessionLas(latt, "latt", false); } });   // 1, 1
                 juce::Timer::callAfterDelay(4500, [jag, ljud] { if (jag != nullptr) jag->sessionLas(ljud, "ljud", false); });   // 2, 0
-                // export i annan samplingsfrekvens: provlåten (48 kHz) ska komma ut i 44,1 kHz och vara lika lång i tid
+                // export i annan samplingsfrekvens och med utsnitt: provlåten (48 kHz) ska komma ut i 44,1 kHz, 0,15 s kortare
                 juce::Timer::callAfterDelay(7000, [jag] {
                     if (jag == nullptr) return;
                     if (jag->lat == nullptr) { printf("EXP   FEL: ingen lat ar oppen\n"); fflush(stdout); return; }
                     const auto ut = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("sesstest").getChildFile("exp441.wav");
                     const int n0 = jag->lat->buf.getNumSamples(); const double fs0 = jag->lat->fs;
-                    gExpFs = 44100.0; gFadeIn = 0; gFadeUt = 0; jag->exporteraTill(ut, 24, false);
+                    gExpFs = 44100.0; gFadeIn = 0; gFadeUt = 0; gTrimA = 0.1; gTrimB = 0.05; jag->exporteraTill(ut, 24, false);
                     juce::Timer::callAfterDelay(3000, [ut, n0, fs0] {
-                        gExpFs = 0.0;
+                        gExpFs = 0.0; gTrimA = 0.0; gTrimB = 0.0;
                         juce::AudioFormatManager fm; fm.registerBasicFormats();
                         std::unique_ptr<juce::AudioFormatReader> r(fm.createReaderFor(ut));
                         if (r == nullptr) printf("EXP   FEL: filen gick inte att lasa\n");
-                        else printf("EXP   %d Hz -> %d Hz, %d -> %d sampel (vantat %d), %d bitar\n", (int)fs0, (int)r->sampleRate, n0, (int)r->lengthInSamples, (int)std::llround(n0 * 44100.0 / fs0), (int)r->bitsPerSample);
+                        else printf("EXP   %d Hz -> %d Hz, %d -> %d sampel (vantat %d), %d bitar\n", (int)fs0, (int)r->sampleRate, n0, (int)r->lengthInSamples, (int)bm::Omsamplare::langd(n0 - (long long)std::llround(0.15 * fs0), fs0, 44100.0), (int)r->bitsPerSample);
                         fflush(stdout);
                     });
                 });
@@ -715,19 +746,11 @@ private:
         });
        #endif
     }
-    void sessionOppna() {
+    // en session som kommer som adress (vald i Filer eller öppnad från Filer på iOS): kopieras in i appen och läses sedan
+    void sessionFranAdress(const juce::URL& u) {
         juce::Component::SafePointer<Huvud> jag(this);
-        const auto start = sessFil.existsAsFile() ? sessFil.getParentDirectory() : juce::File::getSpecialLocation(juce::File::userDocumentsDirectory);
-        valjare = std::make_unique<juce::FileChooser>("Open a session", start, "*.blondamaster;*.zip" VALJARE_I(this));
-        valjare->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [jag](const juce::FileChooser& fc) {
-            if (jag == nullptr) return;
-           #if JUCE_IOS
-            // iOS: filen ligger utanför appen och läses genom adressen (som låtarna): kopiera in den först
-            const auto adr = fc.getURLResults();
-            if (adr.isEmpty()) { jag->sessSkicka("avbrutet"); return; }
-            const auto u = adr[0];
             auto p = std::make_shared<double>(0.0); auto fardig = std::make_shared<std::atomic<bool>>(false);
-            jag->sessFramsteg(p, fardig, "open");
+            sessFramsteg(p, fardig, "open");
             juce::Thread::launch([jag, u, fardig] {
                 auto namn = juce::URL::removeEscapeChars(u.getFileName()); if (namn.isEmpty()) namn = "session.blondamaster";
                 const auto tmp = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("oppna " + namn);
@@ -743,6 +766,18 @@ private:
                     jag->sessionLas(tmp, juce::File::createLegalFileName(namn).upToLastOccurrenceOf(".", false, false), true);
                 });
             });
+    }
+    void sessionOppna() {
+        juce::Component::SafePointer<Huvud> jag(this);
+        const auto start = sessFil.existsAsFile() ? sessFil.getParentDirectory() : juce::File::getSpecialLocation(juce::File::userDocumentsDirectory);
+        valjare = std::make_unique<juce::FileChooser>("Open a session", start, "*.blondamaster;*.zip" VALJARE_I(this));
+        valjare->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [jag](const juce::FileChooser& fc) {
+            if (jag == nullptr) return;
+           #if JUCE_IOS
+            // iOS: filen ligger utanför appen och läses genom adressen (som låtarna): kopiera in den först
+            const auto adr = fc.getURLResults();
+            if (adr.isEmpty()) { jag->sessSkicka("avbrutet"); return; }
+            jag->sessionFranAdress(adr[0]);
            #else
             const auto f = fc.getResult();
             if (f == juce::File()) { jag->sessSkicka("avbrutet"); return; }
@@ -998,6 +1033,9 @@ private:
         analysOm = 0; exporterar = true;
         const int min = ++omgang;
         std::shared_ptr<const Lat> l = lat;
+        if (const double ta = gTrimA.load(), tb = gTrimB.load(); ta > 0 || tb > 0) {   // utsnitt: en beskuren kopia exporteras
+            auto kopia = std::make_shared<Lat>(*l); beskarLat(*kopia, ta, tb); l = kopia;
+        }
         const double nyFs = expFsFor(l->fs);
         auto off = std::make_shared<bm::Offline>();
         off->m.forbered(nyFs > 0 ? nyFs : l->fs); off->m.kopieraInstallningar(motor);
@@ -1151,7 +1189,7 @@ private:
 
     // ---------------------------------------------------------------- batch: flera låtar i rad till en mapp
     // Körs i en egen tråd, så att den öppna låten kan spelas och analyseras som vanligt under tiden.
-    struct BatchLat { juce::String id; juce::File fil; bool arAuto = false; double lufs = -14, tak = -1; std::vector<Mod> mods; };
+    struct BatchLat { juce::String id; juce::File fil; bool arAuto = false; double lufs = -14, tak = -1; std::vector<Mod> mods; double trimA = 0, trimB = 0; };
 
     void batchSkicka(const juce::String& id, const char* state, std::function<void(juce::DynamicObject&)> fyll = {}) {
         juce::Component::SafePointer<Huvud> jag(this);
@@ -1179,6 +1217,7 @@ private:
                     if (const auto* p = mv["p"].getArray()) for (int k = 0; k < juce::jmin(bm::kMaxParam, p->size()); ++k) md.p[k] = (double)p->getReference(k);
                     if (md.typ > 0 && md.typ < bm::kAntalTyper && (int)b.mods.size() < bm::Motor::kPlatser) b.mods.push_back(md);
                 }
+            b.trimA = (double)it["trimA"]; b.trimB = (double)it["trimB"];
             lista->push_back(std::move(b));
         }
         const int bits = (int)m["bits"] == 16 ? 16 : 24;
@@ -1204,6 +1243,7 @@ private:
                     juce::String felText;
                     auto l = lasFil(format, b.fil, felText);
                     if (!l) { batchSkicka(id, "fel", [felText](juce::DynamicObject& o) { o.setProperty("fel", felText); }); continue; }
+                    if (!torr && (b.trimA > 0 || b.trimB > 0)) beskarLat(*l, b.trimA, b.trimB);
                     if (const double nyFs = torr ? 0.0 : expFsFor(l->fs); nyFs > 0) {   // annan samplingsfrekvens i de exporterade filerna
                         if (!omsamplaLat(*l, nyFs, [&](double) { return !stang.load(); })) return;
                     }
@@ -1362,7 +1402,7 @@ private:
     // ljudfiler på kommandoraden (t.ex. "Öppna med" i Finder)
     void oppna(const juce::String& rad) {
         juce::StringArray vagar;
-        for (const auto& a : juce::StringArray::fromTokens(rad, true)) { const auto v = a.unquoted(); if (juce::File::isAbsolutePath(v) && juce::File(v).existsAsFile()) vagar.add(v); }
+        for (const auto& a : juce::StringArray::fromTokens(rad, true)) { const auto v = a.unquoted(); if (v.startsWithIgnoreCase("file://") || (juce::File::isAbsolutePath(v) && juce::File(v).existsAsFile())) vagar.add(v); }
         if (!vagar.isEmpty() && fonster) if (auto* h = dynamic_cast<Huvud*>(fonster->getContentComponent())) h->oppnaVidStart(vagar);
     }
     class Fonster : public juce::DocumentWindow {

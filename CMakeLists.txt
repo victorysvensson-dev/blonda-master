@@ -40,7 +40,7 @@ juce_add_gui_app(BlondaMaster
     VERSION "${MASTER_VERSION}"
     BUILD_VERSION "${MASTER_BUILD}"
     # det här kräver App Store Connect av en Mac-app (stör inte det vanliga bygget)
-    PLIST_TO_MERGE "<plist version=\"1.0\"><dict><key>LSApplicationCategoryType</key><string>public.app-category.music</string><key>ITSAppUsesNonExemptEncryption</key><false/></dict></plist>"
+    PLIST_TO_MERGE "<plist version=\"1.0\"><dict><key>LSApplicationCategoryType</key><string>public.app-category.music</string><key>ITSAppUsesNonExemptEncryption</key><false/><key>CFBundleDocumentTypes</key><array><dict><key>CFBundleTypeName</key><string>BLONDA MASTER session</string><key>CFBundleTypeRole</key><string>Editor</string><key>LSHandlerRank</key><string>Owner</string><key>LSItemContentTypes</key><array><string>se.blonda.master.session</string></array></dict></array><key>UTExportedTypeDeclarations</key><array><dict><key>UTTypeIdentifier</key><string>se.blonda.master.session</string><key>UTTypeDescription</key><string>BLONDA MASTER session</string><key>UTTypeConformsTo</key><array><string>public.data</string></array><key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><array><string>blondamaster</string></array></dict></dict></array></dict></plist>"
     ICON_BIG "${MASTER_IKON}"
     NEEDS_WEB_BROWSER TRUE
     # iPad (påverkar inte Mac-bygget): ljudet fortsätter i bakgrunden, alla riktningar, exporterade filer syns i Filer

@@ -7,6 +7,13 @@ Steg ett (den här versionen) är fristående: man lägger in egna ljudfiler. Po
 Steg två blir synken: inskickade låtar och demos listas i programmet, och mastern sparas som en egen version
 bredvid originalet (originalet skrivs aldrig över), för admin och editors.
 
+## 0.16.0
+- Toningen hörs och syns: FADE gäller nu också uppspelningen av mastern (samma kurva som den exporterade filen får), och kurvan ritas i vågformen. Originalet och referensen spelas utan toning.
+- FADE CUSTOM (i filknappens meny): egna längder i sekunder för in- och uttoning (0–30 s).
+- TRIM (knappen på vågformen): skär bort början och slutet, per låt. TRIM SILENCE hittar tystnaden före och efter musiken, START/END AT THE PLAYHEAD sätter kanten där spelhuvudet står, NO TRIM tar tillbaka. Det bortskurna tonas ner i vågformen, uppspelningen håller sig till utsnittet, och EXPORT och BATCH EXPORT skriver bara utsnittet (toningen läggs på utsnittets kanter). Följer med i sessioner.
+- En session (.blondamaster) kan öppnas genom att öppna filen: dubbelklick i Finder eller släpp på fönstret (Mac), och "Öppna i BLONDA MASTER" från Filer (iPhone/iPad). Appen är anmäld som ägare av filtypen.
+- Ljudkärnan har uppspelningens utsnitt och toning (delas av Mac, iPhone/iPad och webben), med test som jämför det som hörs med det bm::tona skriver i filen.
+
 ## 0.15.0
 - ALBUM (knappen under låtlistan, när det finns minst två låtar): alla låtar mäts genom sina kedjor utan att något exporteras och visas i en tabell: LUFS, avvikelse mot albumets nivå (medianen), topp (dBTP), LRA, och LOW/HIGH (bas under 200 Hz och topp över 4 kHz mot albumets genomsnitt). Avvikelser markeras.
 - EVEN OUT i albumvyn flyttar varje låts LIMITER-gain så att alla låtar hamnar på albumets nivå, och mäter om. Ska en låt ner mer än limitern kan (gain går bara uppåt från 0) tas resten på OUTPUT i EQ:n före limitern. UNDO tar tillbaka kedjorna. Ett tryck på en rad öppnar låten.

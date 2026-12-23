@@ -298,6 +298,27 @@ int main() {
         std::vector<float> tyst(1000, 0.0f); auto u5 = kor(tyst, fsA, fsB); bool noll = true; for (auto x : u5) if (x != 0.0f) noll = false;
         krav(noll && Omsamplare::langd(1, fsA, fsB) == 1, "omsampling: tystnad forblir tystnad, och en lat pa ett sampel gar inte sonder");
     }
+    {   // uppspelning med utsnitt och toning: det som hörs ska vara det den exporterade filen får (bm::tona på utsnittet)
+        const double fs = 48000; const long long N = 48000, A = 4800, B = 43200;
+        std::vector<float> l((size_t)N, 0.5f), r((size_t)N, 0.5f);
+        auto m = std::make_unique<Motor>(); m->forbered(fs);
+        m->sattLjud(l.data(), r.data(), N); m->sattMatch(false);
+        m->sattUtsnitt(A, B); m->sattToning(0.1, 0.2);
+        m->spela(true);
+        std::vector<float> ul, ur; float bl[512], br[512]; double mv[Motor::mAntal];
+        for (int k = 0; k < 400; ++k) { m->process(bl, br, 512); ul.insert(ul.end(), bl, bl + 512); m->matvarden(mv); if (mv[Motor::mSpelar] < 0.5) break; }
+        std::vector<float> vant(l.begin() + A, l.begin() + B), vr = vant;
+        tona(vant.data(), vr.data(), B - A, fs, 0.1, 0.2);
+        double storst = 0; for (long long i = 0; i < B - A; ++i) storst = std::max(storst, (double)std::abs(ul[(size_t)i] - vant[(size_t)i]));
+        double efter = 0; for (size_t i = (size_t)(B - A); i < ul.size(); ++i) efter = std::max(efter, (double)std::abs(ul[i]));
+        krav(storst < 1e-4 && efter < 1e-6 && mv[Motor::mSpelar] < 0.5 && mv[Motor::mSlut] > 0.5 && (long long)mv[Motor::mLage] == B,
+             "uppspelning med utsnitt och toning: later som den exporterade filen (storsta skillnad %.1e), stannar vid utsnittets slut (%lld)", storst, (long long)mv[Motor::mLage]);
+        m->sok(0); m->matvarden(mv);
+        m->spela(true); m->process(bl, br, 64); m->matvarden(mv);
+        krav((long long)mv[Motor::mLage] == A + 64, "utsnitt: sokning fore utsnittet hamnar vid dess borjan (%lld)", (long long)mv[Motor::mLage]);
+        m->lyssnaOriginal(true); m->sok(A + 100); m->process(bl, br, 64);
+        krav(std::abs(bl[32] - 0.5f) < 1e-4, "toning: originalet hors utan toning (%.3f)", bl[32]);
+    }
     {   // toning vid export
         const int n = 48000 * 10; std::vector<float> l(n, 1.0f), r(n, -1.0f);
         tona(l.data(), r.data(), n, 48000, 0.5, 2.0);
